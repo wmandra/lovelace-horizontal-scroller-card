@@ -1,0 +1,255 @@
+"""Browser tests for the card, run in Chromium against tests/harness.html.
+
+Usage: CHROME_PATH=/usr/bin/google-chrome python3 tests/run_tests.py
+"""
+import functools
+import http.server
+import os
+import pathlib
+import sys
+import threading
+
+from playwright.sync_api import sync_playwright
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+failures = []
+
+
+def serve():
+    """Serve the repo over http so history.pushState works (it does not on file://)."""
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(ROOT))
+    handler.log_message = lambda *a, **k: None
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def check(name, condition, detail=""):
+    print(("PASS  " if condition else "FAIL  ") + name + (f"  [{detail}]" if detail and not condition else ""))
+    if not condition:
+        failures.append(name)
+
+
+def make(page, config, width=400):
+    page.evaluate("([c, w]) => window.makeCard(c, w)", [config, width])
+
+
+def js(page, expr):
+    return page.evaluate(expr)
+
+
+def run():
+    server = serve()
+    harness = f"http://127.0.0.1:{server.server_address[1]}/tests/harness.html"
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            executable_path=os.environ.get("CHROME_PATH", "/usr/bin/google-chrome"),
+            args=["--proxy-bypass-list=127.0.0.1"],
+        )
+        page = browser.new_page(viewport={"width": 700, "height": 500})
+        page.goto(harness)
+
+        sr = "document.querySelector('horizontal-scroller-card').shadowRoot"
+        base = {"type": "custom:horizontal-scroller-card"}
+
+        # 1. Overflowing row with fade on both sides: mask and spacers present.
+        make(page, {**base, "cards": js(page, "items(10)"), "fade": "both", "fade_width": 40, "gap": 8})
+        mask = js(page, f"{sr}.querySelector('.viewport').style.maskImage")
+        check("fade both builds a mask when the row overflows", "linear-gradient" in mask, mask)
+        sw = js(page, f"[...{sr}.querySelectorAll('.spacer')].map(s => [s.style.display, s.style.width])")
+        check("spacers are shown, fade width minus gap", sw == [["block", "32px"], ["block", "32px"]], sw)
+
+        # 2. Fits: no fade, no spacers.
+        make(page, {**base, "cards": js(page, "items(2)"), "fade": "both"})
+        mask = js(page, f"{sr}.querySelector('.viewport').style.maskImage")
+        sw = js(page, f"[...{sr}.querySelectorAll('.spacer')].map(s => s.style.display)")
+        check("no mask when everything fits", mask in ("none", ""), mask)
+        check("no spacers when everything fits", sw == ["none", "none"], sw)
+
+        # 3. Fade left only.
+        make(page, {**base, "cards": js(page, "items(10)"), "fade": "left"})
+        sw = js(page, f"[...{sr}.querySelectorAll('.spacer')].map(s => s.style.display)")
+        check("fade left adds only the start spacer", sw == ["block", "none"], sw)
+
+        # 4. URL tracking, centered start.
+        page.evaluate("history.replaceState({}, '', '/dash/item7')")
+        entries = [{"card": {"type": "stub", "text": f"item{i+1}", "w": 120, "h": 60}, "path": f"item{i+1}"} for i in range(10)]
+        make(page, {**base, "items": entries, "track_url": True, "start": "center"})
+        sl = js(page, f"{sr}.querySelector('.viewport').scrollLeft")
+        center = js(
+            page,
+            f"(() => {{ const r = {sr}; const vp = r.querySelector('.viewport'); const el = r.querySelectorAll('.item')[6];"
+            "return el.offsetLeft - (vp.clientWidth - el.offsetWidth) / 2; })()",
+        )
+        active = js(page, f"[...{sr}.querySelectorAll('.item')].findIndex(e => e.classList.contains('active'))")
+        check("active item is marked from the URL", active == 6, active)
+        check("start center scrolls the active item to the middle", abs(sl - center) <= 2, f"{sl} vs {center}")
+
+        # 5. Start left ignores the active item position.
+        make(page, {**base, "items": entries, "track_url": True, "start": "left"})
+        sl = js(page, f"{sr}.querySelector('.viewport').scrollLeft")
+        check("start left stays at the left", sl == 0, sl)
+
+        # 6. Tracking off: nothing is active.
+        make(page, {**base, "items": entries})
+        active = js(page, f"[...{sr}.querySelectorAll('.item')].filter(e => e.classList.contains('active')).length")
+        check("no active item when track_url is off", active == 0, active)
+
+        # 7. Absolute path match and location change.
+        page.evaluate("history.replaceState({}, '', '/dash/item2')")
+        entries2 = [{"card": {"type": "stub", "text": f"item{i+1}", "w": 120, "h": 60}, "path": f"/dash/item{i+1}"} for i in range(10)]
+        make(page, {**base, "items": entries2, "track_url": True, "start": "center"})
+        page.evaluate("history.pushState({}, '', '/dash/item9'); window.dispatchEvent(new CustomEvent('location-changed'))")
+        page.wait_for_timeout(700)
+        active = js(page, f"[...{sr}.querySelectorAll('.item')].findIndex(e => e.classList.contains('active'))")
+        check("active item follows location-changed", active == 8, active)
+
+        # 8. Edges gesture: page scroll by tapping the right edge.
+        page.evaluate("history.replaceState({}, '', '/')")
+        make(page, {**base, "cards": js(page, "items(10)"), "fade": "both", "gesture": "edges", "fade_width": 48})
+        ov = js(page, f"{sr}.querySelector('.viewport').style.overflowX || getComputedStyle({sr}.querySelector('.viewport')).overflowX")
+        check("edges mode disables native horizontal scrolling", ov == "hidden", ov)
+        box = js(page, f"(() => {{ const r = {sr}.querySelector('.edge.right').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }})()")
+        page.mouse.click(box[0] + box[2] / 2, box[1] + box[3] / 2)
+        page.wait_for_timeout(700)
+        sl = js(page, f"{sr}.querySelector('.viewport').scrollLeft")
+        check("tapping the right edge scrolls a page", sl > 200, sl)
+        page.mouse.move(box[0] + 10, box[1] + 20)
+        page.mouse.down()
+        page.mouse.move(box[0] - 80, box[1] + 20, steps=5)
+        page.mouse.up()
+        sl2 = js(page, f"{sr}.querySelector('.viewport').scrollLeft")
+        check("dragging an edge scrolls the row", sl2 > sl, f"{sl} -> {sl2}")
+        # Middle drag does not scroll in edges mode.
+        vbox = js(page, f"(() => {{ const r = {sr}.querySelector('.viewport').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }})()")
+        before = js(page, f"{sr}.querySelector('.viewport').scrollLeft")
+        page.mouse.move(vbox[0] + 200, vbox[1] + 30)
+        page.mouse.down()
+        page.mouse.move(vbox[0] + 40, vbox[1] + 30, steps=5)
+        page.mouse.up()
+        after = js(page, f"{sr}.querySelector('.viewport').scrollLeft")
+        check("dragging the middle does not scroll in edges mode", before == after, f"{before} -> {after}")
+
+        # 9. Mouse drag in anywhere mode, and the click is suppressed after a drag.
+        page.evaluate("window.__clicks = []")
+        make(page, {**base, "cards": js(page, "items(10)")})
+        vbox = js(page, f"(() => {{ const r = {sr}.querySelector('.viewport').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }})()")
+        page.mouse.move(vbox[0] + 300, vbox[1] + 30)
+        page.mouse.down()
+        page.mouse.move(vbox[0] + 100, vbox[1] + 30, steps=8)
+        page.mouse.up()
+        sl = js(page, f"{sr}.querySelector('.viewport').scrollLeft")
+        clicks = js(page, "window.__clicks")
+        check("mouse drag scrolls in anywhere mode", sl > 100, sl)
+        check("a drag does not fire a click on the item", clicks == [], clicks)
+        # A plain click still works.
+        page.mouse.click(vbox[0] + 20, vbox[1] + 30)
+        clicks = js(page, "window.__clicks")
+        check("a plain click still reaches the item", len(clicks) == 1, clicks)
+
+        # 10. mouse_drag off.
+        make(page, {**base, "cards": js(page, "items(10)"), "mouse_drag": False})
+        vbox = js(page, f"(() => {{ const r = {sr}.querySelector('.viewport').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }})()")
+        page.mouse.move(vbox[0] + 300, vbox[1] + 30)
+        page.mouse.down()
+        page.mouse.move(vbox[0] + 100, vbox[1] + 30, steps=8)
+        page.mouse.up()
+        sl = js(page, f"{sr}.querySelector('.viewport').scrollLeft")
+        check("mouse_drag false leaves the mouse alone", sl == 0, sl)
+
+        # 11. Height.
+        make(page, {**base, "cards": js(page, "items(3, 120, 70)")})
+        h = js(page, f"{sr}.querySelector('ha-card').getBoundingClientRect().height")
+        check("auto height fits the tallest item (plus border)", 70 <= h <= 74, h)
+        go = js(page, "document.querySelector('horizontal-scroller-card').getGridOptions()")
+        check("auto height asks the sections grid for rows: auto", go.get("rows") == "auto", go)
+        make(page, {**base, "cards": js(page, "items(3, 120, 70)"), "height": 120})
+        h = js(page, f"{sr}.querySelector('ha-card').getBoundingClientRect().height")
+        check("a fixed height is honoured", 118 <= h <= 124, h)
+        go = js(page, "document.querySelector('horizontal-scroller-card').getGridOptions()")
+        check("a fixed height maps to grid rows", isinstance(go.get("rows"), int) and go["rows"] >= 2, go)
+        make(page, {**base, "cards": js(page, "items(3, 120, 70)"), "height": "90px"})
+        h = js(page, f"{sr}.querySelector('ha-card').getBoundingClientRect().height")
+        check("a CSS length height is honoured", 88 <= h <= 94, h)
+
+        # 12. Background off.
+        make(page, {**base, "cards": js(page, "items(3)"), "background": False})
+        bg = js(page, f"(() => {{ const c = getComputedStyle({sr}.querySelector('ha-card')); return [c.backgroundColor, c.borderTopWidth, c.boxShadow]; }})()")
+        check("background false removes background, border and shadow", bg[0] == "rgba(0, 0, 0, 0)" and bg[1] == "0px" and bg[2] == "none", bg)
+        make(page, {**base, "cards": js(page, "items(3)")})
+        bg = js(page, f"getComputedStyle({sr}.querySelector('ha-card')).backgroundColor")
+        check("background defaults to the stock card background", bg != "rgba(0, 0, 0, 0)", bg)
+
+        # 13. Item width and gap.
+        entries3 = [{"card": {"type": "stub", "text": "a", "w": 50, "h": 60}, "width": 150}, {"card": {"type": "stub", "text": "b", "w": 50, "h": 60}}]
+        make(page, {**base, "items": entries3, "gap": 20})
+        geo = js(page, f"(() => {{ const its = [...{sr}.querySelectorAll('.item')]; return [its[0].offsetWidth, its[1].offsetLeft - (its[0].offsetLeft + its[0].offsetWidth)]; }})()")
+        check("per-item width and the gap option apply", geo == [150, 20], geo)
+
+        # 14. Validation.
+        errs = js(
+            page,
+            """(() => {
+              const bad = [
+                {type: 'x'}, {type: 'x', cards: []}, {type: 'x', cards: [{}]},
+                {type: 'x', cards: [{type: 'a'}], fade: 'up'},
+                {type: 'x', cards: [{type: 'a'}], gesture: 'drag'},
+                {type: 'x', cards: [{type: 'a'}], gap: -1},
+                {type: 'x', cards: [{type: 'a'}], height: ''},
+              ];
+              return bad.map(c => { try { document.createElement('horizontal-scroller-card').setConfig(c); return 'accepted'; } catch (e) { return 'rejected'; } });
+            })()""",
+        )
+        check("invalid configs are rejected", all(e == "rejected" for e in errs), errs)
+        okc = js(
+            page,
+            "(() => { try { document.createElement('horizontal-scroller-card').setConfig({type:'x', cards:[{type:'a'}]}); return true; } catch (e) { return String(e); } })()",
+        )
+        check("a minimal config is accepted", okc is True, okc)
+
+        # 15. Editor: defaults show; clean output; conditional fields.
+        r = page.evaluate(
+            """() => {
+              const ed = document.createElement('horizontal-scroller-card-editor');
+              document.body.appendChild(ed);
+              const events = [];
+              ed.addEventListener('config-changed', e => events.push(e.detail.config));
+              ed.setConfig({type: 'custom:horizontal-scroller-card', cards: [{type: 'a'}], fade: 'both'});
+              const form = ed.shadowRoot.querySelector('ha-form');
+              const names = () => form.schema.map(s => s.name);
+              const out = {data: {...form.data}, names1: names()};
+              out.label = form.computeLabel({name: 'gap'});
+              out.helper = form.computeHelper({name: 'gap'});
+              form.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...form.data, track_url: true}}}));
+              out.afterTrack = events[events.length - 1];
+              out.names2 = names();
+              form.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...form.data, fade: 'none', track_url: false}}}));
+              out.afterReset = events[events.length - 1];
+              out.names3 = names();
+              form.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...form.data, gesture: 'edges'}}}));
+              out.names4 = names();
+              return out;
+            }"""
+        )
+        d = r["data"]
+        check("editor shows defaults for unset options", d["gesture"] == "anywhere" and d["gap"] == 8 and d["track_url"] is False and d["fade_width"] == 48 and d["background"] is True, d)
+        check("editor shows saved values over defaults", d["fade"] == "both", d["fade"])
+        check("editor hides 'start' until tracking is on", "start" not in r["names1"] and "start" in r["names2"], (r["names1"], r["names2"]))
+        check("editor shows fade width only when fading or edge scrolling", "fade_width" in r["names1"] and "fade_width" not in r["names3"] and "fade_width" in r["names4"], (r["names1"], r["names3"], r["names4"]))
+        check("editor labels and helpers include the default", r["label"] == "Gap between items (px)" and "Default: 8" in r["helper"], (r["label"], r["helper"]))
+        check("editor saves only non-default values", r["afterTrack"].get("track_url") is True and r["afterTrack"].get("fade") == "both" and "gap" not in r["afterTrack"] and "gesture" not in r["afterTrack"], r["afterTrack"])
+        check("editor drops options set back to the default", "fade" not in r["afterReset"] and "track_url" not in r["afterReset"], r["afterReset"])
+        check("editor keeps type and cards", r["afterReset"].get("type") == "custom:horizontal-scroller-card" and r["afterReset"].get("cards") == [{"type": "a"}], r["afterReset"])
+
+        browser.close()
+    server.shutdown()
+
+    print()
+    if failures:
+        print(f"{len(failures)} FAILED: " + "; ".join(failures))
+        sys.exit(1)
+    print("all passed")
+
+
+if __name__ == "__main__":
+    run()

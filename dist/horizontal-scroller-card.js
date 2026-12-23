@@ -1,0 +1,760 @@
+/*
+ * Horizontal Scroller Card for Home Assistant
+ * A generic container that lays any Lovelace cards out in one horizontally
+ * scrolling row, with optional edge fades, built-in spacers, URL tracking,
+ * an edges-only scroll gesture and an automatic height.
+ */
+
+const HSC_VERSION = "0.1.0";
+
+const HSC_DEFAULTS = Object.freeze({
+  track_url: false,
+  start: "left",
+  fade: "none",
+  fade_width: 48,
+  background: true,
+  height: "auto",
+  gesture: "anywhere",
+  mouse_drag: true,
+  snap: false,
+  gap: 8,
+});
+
+const HSC_ENUMS = {
+  start: ["left", "center"],
+  fade: ["none", "left", "right", "both"],
+  gesture: ["anywhere", "edges"],
+};
+
+const HSC_DRAG_THRESHOLD = 10;
+const HSC_EDGE_THRESHOLD = 6;
+const HSC_NO_DRAG_TAGS = new Set([
+  "INPUT",
+  "TEXTAREA",
+  "SELECT",
+  "HA-SLIDER",
+  "HA-CONTROL-SLIDER",
+  "HA-SWITCH",
+]);
+
+function hscCssLength(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return `${value}px`;
+  if (typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value.trim())) {
+    return `${value.trim()}px`;
+  }
+  if (typeof value === "string" && value.trim()) return value.trim();
+  return null;
+}
+
+function hscNormalizeConfig(config) {
+  if (!config || typeof config !== "object") {
+    throw new Error("Invalid configuration");
+  }
+  const raw = config.items !== undefined ? config.items : config.cards;
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new Error("Define at least one entry under 'items' (or 'cards')");
+  }
+  const items = raw.map((entry, index) => {
+    if (!entry || typeof entry !== "object") {
+      throw new Error(`Item ${index + 1} must be a mapping`);
+    }
+    const wrapped = entry.card !== undefined;
+    const card = wrapped ? entry.card : entry;
+    if (!card || typeof card !== "object" || !card.type) {
+      throw new Error(`Item ${index + 1} needs a card with a 'type'`);
+    }
+    return {
+      card,
+      path: wrapped ? entry.path : undefined,
+      width: wrapped ? entry.width : undefined,
+    };
+  });
+
+  const merged = { ...HSC_DEFAULTS };
+  for (const key of Object.keys(HSC_DEFAULTS)) {
+    if (config[key] !== undefined && config[key] !== null) merged[key] = config[key];
+  }
+  for (const [key, allowed] of Object.entries(HSC_ENUMS)) {
+    if (!allowed.includes(merged[key])) {
+      throw new Error(`'${key}' must be one of: ${allowed.join(", ")}`);
+    }
+  }
+  for (const key of ["fade_width", "gap"]) {
+    const n = Number(merged[key]);
+    if (!Number.isFinite(n) || n < 0) {
+      throw new Error(`'${key}' must be a number of pixels, 0 or more`);
+    }
+    merged[key] = n;
+  }
+  for (const key of ["track_url", "background", "mouse_drag", "snap"]) {
+    merged[key] = Boolean(merged[key]);
+  }
+  if (merged.height !== "auto" && hscCssLength(merged.height) === null) {
+    throw new Error("'height' must be 'auto', a number of pixels or a CSS length");
+  }
+  return {
+    ...merged,
+    items,
+    item_style: typeof config.item_style === "string" ? config.item_style : "",
+    active_item_style:
+      typeof config.active_item_style === "string" ? config.active_item_style : "",
+  };
+}
+
+class HorizontalScrollerCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = null;
+    this._hass = null;
+    this._itemEls = [];
+    this._cardEls = [];
+    this._active = -1;
+    this._overflowing = false;
+    this._userInteracted = false;
+    this._drag = null;
+    this._suppressClick = false;
+    this._resizeObserver = null;
+    this._connected = false;
+    this._onLocation = () => this._updateActive(true);
+  }
+
+  static getConfigElement() {
+    return document.createElement("horizontal-scroller-card-editor");
+  }
+
+  static getStubConfig() {
+    return {
+      type: "custom:horizontal-scroller-card",
+      cards: [
+        { type: "markdown", content: "One" },
+        { type: "markdown", content: "Two" },
+        { type: "markdown", content: "Three" },
+      ],
+    };
+  }
+
+  setConfig(config) {
+    this._config = hscNormalizeConfig(config);
+    this._userInteracted = false;
+    this._active = -1;
+    this._build();
+    if (this._connected) this._observe();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    for (const el of this._cardEls) {
+      if (el) el.hass = hass;
+    }
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  getCardSize() {
+    const height = this._config && hscCssLength(this._config.height);
+    const px = height && parseFloat(height);
+    return px && height.endsWith("px") ? Math.max(1, Math.ceil(px / 50)) : 2;
+  }
+
+  getGridOptions() {
+    const height = this._config && hscCssLength(this._config.height);
+    const px = height && height.endsWith("px") ? parseFloat(height) : null;
+    if (px) {
+      return { columns: "full", min_columns: 3, rows: Math.max(1, Math.ceil((px + 8) / 64)) };
+    }
+    return { columns: "full", min_columns: 3, rows: "auto" };
+  }
+
+  connectedCallback() {
+    this._connected = true;
+    window.addEventListener("location-changed", this._onLocation);
+    window.addEventListener("popstate", this._onLocation);
+    if (this._config) {
+      this._observe();
+      this._updateActive(false);
+    }
+  }
+
+  disconnectedCallback() {
+    this._connected = false;
+    window.removeEventListener("location-changed", this._onLocation);
+    window.removeEventListener("popstate", this._onLocation);
+    if (this._resizeObserver) {
+      this._resizeObserver.disconnect();
+      this._resizeObserver = null;
+    }
+  }
+
+  _build() {
+    const c = this._config;
+    const root = this.shadowRoot;
+    root.innerHTML = `
+      <style>
+        :host { display: block; }
+        ha-card { display: block; height: 100%; overflow: hidden; }
+        ha-card.plain {
+          background: none;
+          border: none;
+          box-shadow: none;
+          --ha-card-box-shadow: none;
+          backdrop-filter: none;
+        }
+        .wrap { position: relative; }
+        .viewport {
+          overflow-x: auto;
+          overflow-y: hidden;
+          scrollbar-width: none;
+          -webkit-overflow-scrolling: touch;
+          touch-action: pan-x pan-y;
+        }
+        .viewport::-webkit-scrollbar { display: none; }
+        .wrap.edges .viewport { overflow-x: hidden; touch-action: pan-y; }
+        .wrap.snap .viewport { scroll-snap-type: x proximity; }
+        .viewport.dragging { scroll-snap-type: none; user-select: none; cursor: grabbing; }
+        .track {
+          position: relative;
+          display: flex;
+          flex-wrap: nowrap;
+          align-items: stretch;
+          width: max-content;
+          min-width: 100%;
+          box-sizing: border-box;
+          gap: var(--hsc-gap, 8px);
+        }
+        .item { flex: 0 0 auto; display: flex; min-width: 0; }
+        .wrap.snap .item { scroll-snap-align: start; }
+        .wrap.snap.center .item { scroll-snap-align: center; }
+        .item > * { flex: 1 1 auto; min-width: 0; }
+        .spacer { flex: 0 0 auto; display: none; }
+        .edge {
+          display: none;
+          position: absolute;
+          top: 0;
+          bottom: 0;
+          width: var(--hsc-fade-w, 48px);
+          z-index: 2;
+          touch-action: none;
+          cursor: grab;
+        }
+        .edge.left { left: 0; }
+        .edge.right { right: 0; }
+        .wrap.edges.over .edge { display: block; }
+      </style>
+      <style id="user"></style>
+      <ha-card>
+        <div class="wrap">
+          <div class="viewport"><div class="track"></div></div>
+          <div class="edge left"></div>
+          <div class="edge right"></div>
+        </div>
+      </ha-card>`;
+
+    this._card = root.querySelector("ha-card");
+    this._wrap = root.querySelector(".wrap");
+    this._viewport = root.querySelector(".viewport");
+    this._track = root.querySelector(".track");
+    this._edgeL = root.querySelector(".edge.left");
+    this._edgeR = root.querySelector(".edge.right");
+
+    this._card.classList.toggle("plain", !c.background);
+    this._wrap.classList.toggle("edges", c.gesture === "edges");
+    this._wrap.classList.toggle("snap", c.snap);
+    this._wrap.classList.toggle("center", c.start === "center");
+    this._wrap.style.setProperty("--hsc-gap", `${c.gap}px`);
+    this._wrap.style.setProperty("--hsc-fade-w", `${c.fade_width}px`);
+    const height = c.height === "auto" ? null : hscCssLength(c.height);
+    this._wrap.style.height = height || "";
+    if (height) {
+      this._viewport.style.height = "100%";
+      this._track.style.height = "100%";
+    }
+    root.querySelector("#user").textContent =
+      `${c.item_style ? `.item { ${c.item_style} }` : ""}` +
+      `${c.active_item_style ? `.item.active { ${c.active_item_style} }` : ""}`;
+
+    this._spacerS = document.createElement("div");
+    this._spacerS.className = "spacer start";
+    this._spacerE = document.createElement("div");
+    this._spacerE.className = "spacer end";
+    this._track.appendChild(this._spacerS);
+
+    this._itemEls = [];
+    this._cardEls = [];
+    c.items.forEach((item, index) => {
+      const el = document.createElement("div");
+      el.className = "item";
+      const width = hscCssLength(item.width);
+      if (width) el.style.width = width;
+      this._track.appendChild(el);
+      this._itemEls.push(el);
+      this._cardEls.push(null);
+      this._createCard(item.card).then((card) => {
+        if (this._itemEls[index] !== el) return;
+        if (this._hass) card.hass = this._hass;
+        this._cardEls[index] = card;
+        el.appendChild(card);
+        this._measure();
+      });
+    });
+    this._track.appendChild(this._spacerE);
+
+    this._bindInteraction();
+    this._updateActive(false);
+    this._measure();
+  }
+
+  async _createCard(cardConfig) {
+    try {
+      const helpers = await window.loadCardHelpers();
+      return helpers.createCardElement(cardConfig);
+    } catch (err) {
+      const el = document.createElement("div");
+      el.textContent = `Card error: ${err && err.message ? err.message : err}`;
+      return el;
+    }
+  }
+
+  _observe() {
+    if (this._resizeObserver) this._resizeObserver.disconnect();
+    if (typeof ResizeObserver === "undefined" || !this._viewport) return;
+    this._resizeObserver = new ResizeObserver(() => this._measure());
+    this._resizeObserver.observe(this._viewport);
+    this._resizeObserver.observe(this._track);
+  }
+
+  _measure() {
+    const vp = this._viewport;
+    if (!vp || !this._itemEls.length || !this._config) return;
+    const c = this._config;
+    const first = this._itemEls[0];
+    const last = this._itemEls[this._itemEls.length - 1];
+    const content = last.offsetLeft + last.offsetWidth - first.offsetLeft;
+    const over = vp.clientWidth > 0 && content > vp.clientWidth + 1;
+    this._overflowing = over;
+    this._wrap.classList.toggle("over", over);
+
+    const spacerW = `${Math.max(0, c.fade_width - c.gap)}px`;
+    const left = c.fade === "left" || c.fade === "both";
+    const right = c.fade === "right" || c.fade === "both";
+    this._spacerS.style.display = over && left ? "block" : "none";
+    this._spacerE.style.display = over && right ? "block" : "none";
+    this._spacerS.style.width = spacerW;
+    this._spacerE.style.width = spacerW;
+
+    let mask = "none";
+    if (over && (left || right)) {
+      const w = c.fade_width;
+      const stops = [
+        left ? `transparent 0, #000 ${w}px` : "#000 0",
+        right ? `#000 calc(100% - ${w}px), transparent 100%` : "#000 100%",
+      ];
+      mask = `linear-gradient(to right, ${stops.join(", ")})`;
+    }
+    this._viewport.style.maskImage = mask;
+    this._viewport.style.webkitMaskImage = mask;
+
+    if (!this._userInteracted) this._centerActive(false);
+  }
+
+  _currentPath() {
+    return decodeURIComponent(window.location.pathname).replace(/\/+$/, "") || "/";
+  }
+
+  _matches(itemPath, current) {
+    if (!itemPath) return 0;
+    const p = String(itemPath).split(/[?#]/)[0].replace(/\/+$/, "");
+    if (!p) return 0;
+    if (p.startsWith("/")) {
+      return current === p || current.startsWith(`${p}/`) ? p.length : 0;
+    }
+    const view = current.split("/").filter(Boolean).slice(1).join("/");
+    return view === p || view.startsWith(`${p}/`) ? p.length : 0;
+  }
+
+  _updateActive(smooth) {
+    const c = this._config;
+    if (!c || !this._itemEls.length) return;
+    let next = -1;
+    if (c.track_url) {
+      const current = this._currentPath();
+      let best = 0;
+      c.items.forEach((item, i) => {
+        const score = this._matches(item.path, current);
+        if (score > best) {
+          best = score;
+          next = i;
+        }
+      });
+    }
+    const changed = next !== this._active;
+    this._active = next;
+    this._itemEls.forEach((el, i) => {
+      el.classList.toggle("active", i === next);
+      if (i === next) el.setAttribute("aria-current", "page");
+      else el.removeAttribute("aria-current");
+    });
+    if (changed || smooth) this._centerActive(smooth);
+  }
+
+  _centerActive(smooth) {
+    const c = this._config;
+    const vp = this._viewport;
+    if (!c || !vp || !c.track_url || c.start !== "center") return;
+    const el = this._itemEls[this._active];
+    if (!el || !vp.clientWidth) return;
+    const target = el.offsetLeft - (vp.clientWidth - el.offsetWidth) / 2;
+    const max = Math.max(0, vp.scrollWidth - vp.clientWidth);
+    vp.scrollTo({ left: Math.min(max, Math.max(0, target)), behavior: smooth ? "smooth" : "auto" });
+  }
+
+  _bindInteraction() {
+    const vp = this._viewport;
+    const mark = () => {
+      this._userInteracted = true;
+    };
+    vp.addEventListener("wheel", mark, { passive: true });
+    vp.addEventListener("touchstart", mark, { passive: true });
+    vp.addEventListener("pointerdown", (e) => {
+      mark();
+      this._suppressClick = false;
+      this._onPointerDown(e);
+    });
+    vp.addEventListener("pointermove", (e) => this._onPointerMove(e));
+    vp.addEventListener("pointerup", (e) => this._onPointerUp(e));
+    vp.addEventListener("pointercancel", (e) => this._onPointerUp(e));
+    vp.addEventListener(
+      "click",
+      (e) => {
+        if (this._suppressClick) {
+          e.stopPropagation();
+          e.preventDefault();
+        }
+      },
+      true
+    );
+    this._bindEdge(this._edgeL, -1);
+    this._bindEdge(this._edgeR, 1);
+  }
+
+  _onPointerDown(e) {
+    const c = this._config;
+    if (c.gesture !== "anywhere" || !c.mouse_drag) return;
+    if (e.pointerType !== "mouse" || e.button !== 0) return;
+    const blocked = e.composedPath().some(
+      (n) =>
+        n &&
+        ((n.tagName && HSC_NO_DRAG_TAGS.has(n.tagName)) ||
+          (n.hasAttribute && n.hasAttribute("data-scroller-no-drag")))
+    );
+    if (blocked) return;
+    this._drag = { x: e.clientX, left: this._viewport.scrollLeft, active: false, id: e.pointerId };
+  }
+
+  _onPointerMove(e) {
+    const d = this._drag;
+    if (!d || e.pointerId !== d.id) return;
+    const dx = d.x - e.clientX;
+    if (!d.active && Math.abs(dx) > HSC_DRAG_THRESHOLD) {
+      d.active = true;
+      try {
+        this._viewport.setPointerCapture(e.pointerId);
+      } catch (err) {
+        /* capture is optional */
+      }
+      this._viewport.classList.add("dragging");
+    }
+    if (d.active) {
+      this._viewport.scrollLeft = d.left + dx;
+      e.preventDefault();
+    }
+  }
+
+  _onPointerUp(e) {
+    const d = this._drag;
+    if (!d || e.pointerId !== d.id) return;
+    this._drag = null;
+    this._viewport.classList.remove("dragging");
+    if (d.active) {
+      /* Swallow the click the browser sends right after a drag. The flag also
+         clears on the next press, so a real click is never lost. */
+      this._suppressClick = true;
+      setTimeout(() => {
+        this._suppressClick = false;
+      }, 300);
+    }
+  }
+
+  _bindEdge(el, dir) {
+    let state = null;
+    el.addEventListener("pointerdown", (e) => {
+      this._userInteracted = true;
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch (err) {
+        /* capture is optional */
+      }
+      state = { x: e.clientX, left: this._viewport.scrollLeft, moved: false, id: e.pointerId };
+    });
+    el.addEventListener("pointermove", (e) => {
+      if (!state || e.pointerId !== state.id) return;
+      const dx = state.x - e.clientX;
+      if (Math.abs(dx) > HSC_EDGE_THRESHOLD) state.moved = true;
+      this._viewport.scrollLeft = state.left + dx;
+    });
+    const end = (e) => {
+      if (!state || e.pointerId !== state.id) return;
+      if (!state.moved && e.type === "pointerup") {
+        const vp = this._viewport;
+        vp.scrollBy({ left: dir * vp.clientWidth * 0.8, behavior: "smooth" });
+      }
+      state = null;
+    };
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+  }
+}
+
+if (!customElements.get("horizontal-scroller-card")) {
+  customElements.define("horizontal-scroller-card", HorizontalScrollerCard);
+}
+
+/* ------------------------------------------------------------------ editor */
+
+const HSC_LABELS = {
+  track_url: "Follow the current URL",
+  start: "Start position",
+  fade: "Edge fade",
+  fade_width: "Fade width (px)",
+  background: "Card background",
+  height: "Height",
+  gesture: "Scroll gesture",
+  mouse_drag: "Drag with the mouse",
+  snap: "Snap to items",
+  gap: "Gap between items (px)",
+};
+
+const HSC_HELPERS = {
+  track_url: "Match each item's path to the page address and mark the matching item as active.",
+  start: "Where the row starts. Centered needs 'Follow the current URL'.",
+  fade: "Fade out the row at the left edge, the right edge, both or neither. The spacers are added automatically.",
+  fade_width: "Width of the fade, and of the touch area when scrolling from the edges.",
+  background: "Turn off to remove the card background, border and shadow.",
+  height: "'auto' fits the tallest item, or enter pixels or any CSS length.",
+  gesture: "Scroll from anywhere in the row, or only by dragging or tapping the faded ends.",
+  mouse_drag: "Let a mouse drag scroll the row (touch always scrolls natively).",
+  snap: "Settle on an item after a scroll.",
+  gap: "Space between items.",
+};
+
+function hscSelect(options) {
+  return { select: { mode: "dropdown", options } };
+}
+
+class HorizontalScrollerCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = { type: "custom:horizontal-scroller-card" };
+    this._hass = null;
+    this._lastItemsJson = null;
+    this._built = false;
+  }
+
+  setConfig(config) {
+    this._config = config || { type: "custom:horizontal-scroller-card" };
+    if (!this._built) this._build();
+    this._refresh();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this._form) this._form.hass = hass;
+    if (this._yaml) this._yaml.hass = hass;
+  }
+
+  /* The form always shows the effective value: the saved value or the default. */
+  _formData() {
+    const data = {};
+    for (const key of Object.keys(HSC_DEFAULTS)) {
+      const v = this._config[key];
+      data[key] = v === undefined || v === null ? HSC_DEFAULTS[key] : v;
+    }
+    return data;
+  }
+
+  _schema(data) {
+    const schema = [{ name: "track_url", selector: { boolean: {} } }];
+    if (data.track_url) {
+      schema.push({
+        name: "start",
+        selector: hscSelect([
+          { value: "left", label: "Left" },
+          { value: "center", label: "Centered on the active item" },
+        ]),
+      });
+    }
+    schema.push({
+      name: "fade",
+      selector: hscSelect([
+        { value: "none", label: "None" },
+        { value: "left", label: "Left" },
+        { value: "right", label: "Right" },
+        { value: "both", label: "Both sides" },
+      ]),
+    });
+    if (data.fade !== "none" || data.gesture === "edges") {
+      schema.push({
+        name: "fade_width",
+        selector: { number: { min: 0, max: 300, mode: "box", unit_of_measurement: "px" } },
+      });
+    }
+    schema.push({
+      name: "gesture",
+      selector: hscSelect([
+        { value: "anywhere", label: "Scroll from anywhere" },
+        { value: "edges", label: "Scroll from the faded ends only" },
+      ]),
+    });
+    if (data.gesture === "anywhere") {
+      schema.push({ name: "mouse_drag", selector: { boolean: {} } });
+    }
+    schema.push({ name: "snap", selector: { boolean: {} } });
+    schema.push({
+      name: "gap",
+      selector: { number: { min: 0, max: 100, mode: "box", unit_of_measurement: "px" } },
+    });
+    schema.push({ name: "height", selector: { text: {} } });
+    schema.push({ name: "background", selector: { boolean: {} } });
+    return schema;
+  }
+
+  _label = (schema) => HSC_LABELS[schema.name] || schema.name;
+
+  _helper = (schema) => {
+    const help = HSC_HELPERS[schema.name];
+    if (!help) return undefined;
+    return `${help} (Default: ${HSC_DEFAULTS[schema.name]})`;
+  };
+
+  _itemsKey() {
+    if (Array.isArray(this._config.items)) return "items";
+    if (Array.isArray(this._config.cards)) return "cards";
+    return "items";
+  }
+
+  _build() {
+    this._built = true;
+    this.shadowRoot.innerHTML = `
+      <style>
+        .section { margin-top: 16px; }
+        .title { font-weight: 500; margin-bottom: 4px; }
+        .help { color: var(--secondary-text-color); font-size: 12px; margin-bottom: 8px; }
+        textarea { width: 100%; min-height: 160px; box-sizing: border-box; font-family: monospace; }
+        .error { color: var(--error-color, #db4437); font-size: 12px; }
+      </style>
+      <ha-form></ha-form>
+      <div class="section">
+        <div class="title">Items</div>
+        <div class="help">Each item is <code>card:</code> plus optional <code>path:</code> (for URL tracking) and <code>width:</code>. A plain list of cards under <code>cards:</code> also works.</div>
+        <div id="items"></div>
+        <div class="error" id="error"></div>
+      </div>`;
+    this._form = this.shadowRoot.querySelector("ha-form");
+    this._form.computeLabel = this._label;
+    this._form.computeHelper = this._helper;
+    this._form.addEventListener("value-changed", (ev) => this._formChanged(ev));
+    if (this._hass) this._form.hass = this._hass;
+
+    const holder = this.shadowRoot.querySelector("#items");
+    if (customElements.get("ha-yaml-editor")) {
+      this._yaml = document.createElement("ha-yaml-editor");
+      this._yaml.addEventListener("value-changed", (ev) => this._itemsChanged(ev));
+      if (this._hass) this._yaml.hass = this._hass;
+      holder.appendChild(this._yaml);
+    } else {
+      this._area = document.createElement("textarea");
+      this._area.addEventListener("change", () => {
+        try {
+          this._itemsChanged({ stopPropagation() {}, detail: { value: JSON.parse(this._area.value) } });
+        } catch (err) {
+          this.shadowRoot.querySelector("#error").textContent = "Items must be valid JSON here.";
+        }
+      });
+      holder.appendChild(this._area);
+    }
+  }
+
+  _refresh() {
+    const data = this._formData();
+    this._form.data = data;
+    this._form.schema = this._schema(data);
+    const items = this._config[this._itemsKey()] || [];
+    const json = JSON.stringify(items);
+    if (json !== this._lastItemsJson) {
+      this._lastItemsJson = json;
+      if (this._yaml) this._yaml.defaultValue = items;
+      if (this._area) this._area.value = JSON.stringify(items, null, 2);
+    }
+  }
+
+  _formChanged(ev) {
+    ev.stopPropagation();
+    const value = ev.detail && ev.detail.value;
+    if (!value) return;
+    const out = { ...this._config };
+    for (const key of Object.keys(HSC_DEFAULTS)) delete out[key];
+    for (const key of Object.keys(HSC_DEFAULTS)) {
+      const v = value[key];
+      if (v !== undefined && v !== null && v !== "" && v !== HSC_DEFAULTS[key]) out[key] = v;
+    }
+    this._fire(out);
+  }
+
+  _itemsChanged(ev) {
+    ev.stopPropagation();
+    const detail = ev.detail || {};
+    if (detail.isValid === false) return;
+    const value = detail.value;
+    const error = this.shadowRoot.querySelector("#error");
+    if (!Array.isArray(value)) {
+      error.textContent = "Items must be a list.";
+      return;
+    }
+    error.textContent = "";
+    const key = this._itemsKey();
+    this._lastItemsJson = JSON.stringify(value);
+    this._fire({ ...this._config, [key]: value });
+  }
+
+  _fire(config) {
+    this._config = config;
+    this.dispatchEvent(
+      new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true })
+    );
+    this._refresh();
+  }
+}
+
+if (!customElements.get("horizontal-scroller-card-editor")) {
+  customElements.define("horizontal-scroller-card-editor", HorizontalScrollerCardEditor);
+}
+
+window.customCards = window.customCards || [];
+if (!window.customCards.some((c) => c.type === "horizontal-scroller-card")) {
+  window.customCards.push({
+    type: "horizontal-scroller-card",
+    name: "Horizontal Scroller Card",
+    description:
+      "Lay any cards out in one horizontally scrolling row with edge fades, URL tracking and an edges-only scroll gesture.",
+    documentationURL: "https://github.com/wmandra/lovelace-horizontal-scroller-card",
+  });
+}
+
+console.info(
+  `%c HORIZONTAL-SCROLLER-CARD %c v${HSC_VERSION} `,
+  "color: white; background: #3b82f6; font-weight: 700;",
+  "color: #3b82f6; background: white; font-weight: 700;"
+);

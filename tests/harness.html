@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>horizontal-scroller-card test harness</title>
+<style>
+  body { margin: 0; font-family: sans-serif; background: #1f2227; color: #eee; }
+  #host { width: 400px; margin: 20px; }
+  .stub { background: #4a5568; color: #fff; display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
+</style>
+<div id="host"></div>
+<script>
+  /* Minimal stand-ins for the Home Assistant pieces the card relies on. */
+  window.loadCardHelpers = async () => ({
+    createCardElement: (cfg) => {
+      const d = document.createElement("div");
+      d.className = "stub";
+      d.textContent = cfg.text || cfg.type;
+      d.style.width = (cfg.w || 100) + "px";
+      d.style.height = (cfg.h || 60) + "px";
+      d.dataset.text = cfg.text || "";
+      d.addEventListener("click", () => (window.__clicks = (window.__clicks || []).concat(cfg.text)));
+      return d;
+    },
+  });
+  customElements.define("ha-form", class extends HTMLElement {});
+  /* Like the real ha-card: the default look lives in :host, so outer rules can override it. */
+  customElements.define("ha-card", class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" }).innerHTML =
+        "<style>:host{display:block;background:#2b2f36;border-radius:12px;box-shadow:0 1px 3px #0008;border:1px solid #444;}</style><slot></slot>";
+    }
+  });
+  window.makeCard = async (config, width) => {
+    const host = document.getElementById("host");
+    host.innerHTML = "";
+    if (width) host.style.width = width + "px";
+    const card = document.createElement("horizontal-scroller-card");
+    card.setConfig(config);
+    host.appendChild(card);
+    await new Promise((r) => setTimeout(r, 150));
+    return card;
+  };
+  window.items = (n, w = 120, h = 60) =>
+    Array.from({ length: n }, (_, i) => ({ type: "stub", text: "item" + (i + 1), w, h }));
+</script>
+<script src="../dist/horizontal-scroller-card.js"></script>
