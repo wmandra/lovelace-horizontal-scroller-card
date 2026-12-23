@@ -74,8 +74,8 @@ def run():
 
         # 4. URL tracking, centered start.
         page.evaluate("history.replaceState({}, '', '/dash/item7')")
-        entries = [{"card": {"type": "stub", "text": f"item{i+1}", "w": 120, "h": 60}, "path": f"item{i+1}"} for i in range(10)]
-        make(page, {**base, "items": entries, "track_url": True, "start": "center"})
+        entries = [{"type": "stub", "text": f"item{i+1}", "w": 120, "h": 60, "scroller": {"path": f"item{i+1}"}} for i in range(10)]
+        make(page, {**base, "cards": entries, "track_url": True, "start": "center"})
         sl = js(page, f"{sr}.querySelector('.viewport').scrollLeft")
         center = js(
             page,
@@ -87,19 +87,19 @@ def run():
         check("start center scrolls the active item to the middle", abs(sl - center) <= 2, f"{sl} vs {center}")
 
         # 5. Start left ignores the active item position.
-        make(page, {**base, "items": entries, "track_url": True, "start": "left"})
+        make(page, {**base, "cards": entries, "track_url": True, "start": "left"})
         sl = js(page, f"{sr}.querySelector('.viewport').scrollLeft")
         check("start left stays at the left", sl == 0, sl)
 
         # 6. Tracking off: nothing is active.
-        make(page, {**base, "items": entries})
+        make(page, {**base, "cards": entries})
         active = js(page, f"[...{sr}.querySelectorAll('.item')].filter(e => e.classList.contains('active')).length")
         check("no active item when track_url is off", active == 0, active)
 
         # 7. Absolute path match and location change.
         page.evaluate("history.replaceState({}, '', '/dash/item2')")
-        entries2 = [{"card": {"type": "stub", "text": f"item{i+1}", "w": 120, "h": 60}, "path": f"/dash/item{i+1}"} for i in range(10)]
-        make(page, {**base, "items": entries2, "track_url": True, "start": "center"})
+        entries2 = [{"type": "stub", "text": f"item{i+1}", "w": 120, "h": 60, "scroller": {"path": f"/dash/item{i+1}"}} for i in range(10)]
+        make(page, {**base, "cards": entries2, "track_url": True, "start": "center"})
         page.evaluate("history.pushState({}, '', '/dash/item9'); window.dispatchEvent(new CustomEvent('location-changed'))")
         page.wait_for_timeout(700)
         active = js(page, f"[...{sr}.querySelectorAll('.item')].findIndex(e => e.classList.contains('active'))")
@@ -182,10 +182,22 @@ def run():
         check("background defaults to the stock card background", bg != "rgba(0, 0, 0, 0)", bg)
 
         # 13. Item width and gap.
-        entries3 = [{"card": {"type": "stub", "text": "a", "w": 50, "h": 60}, "width": 150}, {"card": {"type": "stub", "text": "b", "w": 50, "h": 60}}]
-        make(page, {**base, "items": entries3, "gap": 20})
+        entries3 = [{"type": "stub", "text": "a", "w": 50, "h": 60, "scroller": {"width": 150}}, {"type": "stub", "text": "b", "w": 50, "h": 60}]
+        make(page, {**base, "cards": entries3, "gap": 20})
         geo = js(page, f"(() => {{ const its = [...{sr}.querySelectorAll('.item')]; return [its[0].offsetWidth, its[1].offsetLeft - (its[0].offsetLeft + its[0].offsetWidth)]; }})()")
         check("per-item width and the gap option apply", geo == [150, 20], geo)
+
+        # 13b. The scroller key is not passed on to the card.
+        seen = js(
+            page,
+            """(() => { let got = null;
+              const orig = window.loadCardHelpers;
+              window.loadCardHelpers = async () => ({ createCardElement: (cfg) => { got = cfg; return document.createElement('div'); } });
+              const c = document.createElement('horizontal-scroller-card');
+              c.setConfig({type: 'x', cards: [{type: 'stub', entity: 'a.b', scroller: {width: 10, path: 'p'}}]});
+              return new Promise(r => setTimeout(() => { window.loadCardHelpers = orig; r(got); }, 50)); })()""",
+        )
+        check("the scroller key is stripped before the card is created", seen == {"type": "stub", "entity": "a.b"}, seen)
 
         # 14. Validation.
         errs = js(
@@ -237,7 +249,7 @@ def run():
         check("editor shows saved values over defaults", d["fade"] == "both", d["fade"])
         check("editor hides 'start' until tracking is on", "start" not in r["names1"] and "start" in r["names2"], (r["names1"], r["names2"]))
         check("editor shows fade width only when fading or edge scrolling", "fade_width" in r["names1"] and "fade_width" not in r["names3"] and "fade_width" in r["names4"], (r["names1"], r["names3"], r["names4"]))
-        check("editor labels and helpers include the default", r["label"] == "Gap between items (px)" and "Default: 8" in r["helper"], (r["label"], r["helper"]))
+        check("editor labels and helpers include the default", r["label"] == "Gap between cards (px)" and "Default: 8" in r["helper"], (r["label"], r["helper"]))
         check("editor saves only non-default values", r["afterTrack"].get("track_url") is True and r["afterTrack"].get("fade") == "both" and "gap" not in r["afterTrack"] and "gesture" not in r["afterTrack"], r["afterTrack"])
         check("editor drops options set back to the default", "fade" not in r["afterReset"] and "track_url" not in r["afterReset"], r["afterReset"])
         check("editor keeps type and cards", r["afterReset"].get("type") == "custom:horizontal-scroller-card" and r["afterReset"].get("cards") == [{"type": "a"}], r["afterReset"])

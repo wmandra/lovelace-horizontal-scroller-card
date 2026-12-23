@@ -3,7 +3,7 @@
 A generic Home Assistant Lovelace card that lays **any other cards** out in one horizontally scrolling row.
 
 - Edge fades on the left, right or both sides, with the spacers built in (no gap card needed)
-- Optional URL tracking: mark the item that matches the current page and start centered on it
+- Optional URL tracking: mark the card that matches the current page and start centered on it
 - Scroll from anywhere, or only from the faded ends (so sliders inside the row keep their own drags)
 - Height that fits the tallest item, or a fixed height
 - Background on or off (off removes the border and shadow too)
@@ -23,51 +23,51 @@ Not released yet. For now, copy `lovelace-horizontal-scroller-card.js` to your `
 type: custom:horizontal-scroller-card
 fade: both
 fade_width: 48
-items:
-  - card:
-      type: button
-      entity: light.kitchen
-    width: 140
-  - card:
-      type: button
-      entity: light.dining_room
-    width: 140
+cards:
+  - type: button
+    entity: light.kitchen
+    scroller:
+      width: 140
+  - type: button
+    entity: light.dining_room
+    scroller:
+      width: 140
 ```
 
 ### Options
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `items` | (required) | List of items. Each item is `card:` (any card config) plus optional `path:` and `width:`. |
-| `cards` | | Shorthand for `items`: a plain list of card configs. |
-| `track_url` | `false` | Match each item's `path` to the page address, mark the match as active, and react to navigation. |
-| `start` | `left` | `left` or `center`. `center` scrolls the active item to the middle (needs `track_url`). Without tracking there is no active item, so the row starts at the left. |
+| `cards` | (required) | The cards to show, in order. Each is a normal card config, optionally with a `scroller:` key (see below). |
+| `track_url` | `false` | Match each card's `scroller.path` to the page address, mark the match as active, and react to navigation. |
+| `start` | `left` | `left` or `center`. `center` scrolls the active card to the middle (needs `track_url`). Without tracking there is no active card, so the row starts at the left. |
 | `fade` | `none` | `none`, `left`, `right` or `both`. The row fades out at those edges. |
 | `fade_width` | `48` | Width of the fade in pixels. Also the width of the touch area when `gesture` is `edges`. |
 | `gesture` | `anywhere` | `anywhere` is plain native scrolling. `edges` only scrolls by dragging or tapping the ends (a tap scrolls about one page). |
 | `mouse_drag` | `true` | With `anywhere`: let a mouse drag scroll the row (touch always scrolls natively). A drag needs about 10 pixels of movement and does not trigger a click. |
-| `snap` | `false` | Settle on an item after a scroll. |
-| `gap` | `8` | Space between items in pixels. |
-| `height` | `auto` | `auto` fits the tallest item. Or a number of pixels, or any CSS length. |
+| `snap` | `false` | Settle on a card after a scroll. |
+| `gap` | `8` | Space between cards in pixels. |
+| `height` | `auto` | `auto` fits the tallest card. Or a number of pixels, or any CSS length. |
 | `background` | `true` | `false` removes the card background, border and shadow, so only the items show. |
-| `item_style` | | CSS declarations applied to every item wrapper, for example `padding: 4px;`. |
-| `active_item_style` | | CSS declarations applied to the active item wrapper. |
+| `item_style` | | CSS declarations applied to the wrapper around every card, for example `padding: 4px;`. |
+| `active_item_style` | | CSS declarations applied to the wrapper around the active card. |
 
 The fade and spacers switch off by themselves when everything fits and nothing scrolls.
 
-### Item options
+### Options for one card
+
+Add a `scroller:` key to a card to set options for the row. The key is removed before the card is created, so the card never sees it.
 
 | Option | Description |
 | --- | --- |
-| `card` | The card to show. |
 | `path` | Used by `track_url`. A path starting with `/` is compared with the full page path, for example `/lovelace/kitchen`. A path without a leading slash is compared with the view part of the address, for example `kitchen`. The longest match wins. |
-| `width` | Width of this item: a number of pixels or any CSS length. Without it the item takes the width of its card. |
+| `width` | Width of this card: a number of pixels or any CSS length. Without it the card takes its own width. |
 
 ### Behaviour notes
 
 - **Sections view:** the card asks for full width and `rows: auto`. If you set `grid_options` yourself, use `rows: auto` for an `auto` height.
 - **Cards inside with sliders:** use `gesture: edges` so a horizontal drag on a slider adjusts the slider and the row only scrolls from its ends. Any element can also opt out of mouse dragging with the attribute `data-scroller-no-drag`.
-- **Active item style:** the active item only gets a class and `aria-current`. Style it with `active_item_style`. Outlines and shadows are clipped by the scroll area, so prefer a border or an inset shadow, for example `box-shadow: inset 0 0 0 2px white;`.
+- **Active card style:** the wrapper around the active card only gets a class and `aria-current`. Style it with `active_item_style`. Outlines and shadows are clipped by the scroll area, so prefer a border or an inset shadow, for example `box-shadow: inset 0 0 0 2px white;`.
 - **Conditional cards:** visibility conditions on cards inside the row are not applied. Use a `conditional` card instead.
 
 ### Examples
@@ -83,11 +83,13 @@ fade_width: 64
 background: false
 height: auto
 active_item_style: "box-shadow: inset 0 -2px 0 white;"
-items:
-  - path: kitchen
-    card: { type: custom:my-room-card, room: kitchen }
-  - path: living-room
-    card: { type: custom:my-room-card, room: living_room }
+cards:
+  - type: custom:my-room-card
+    room: kitchen
+    scroller: { path: kitchen }
+  - type: custom:my-room-card
+    room: living_room
+    scroller: { path: living-room }
 ```
 
 A row of control tiles that scrolls from its ends, so sliders keep their drags:
@@ -104,7 +106,7 @@ cards:
 
 ## Editor
 
-The visual editor wraps Home Assistant's form so the fields always show the value that is in effect, including defaults, and only saves the options you changed. Options that do not apply are hidden (for example the start position until URL tracking is on). The items are edited as YAML.
+The visual editor wraps Home Assistant's form so the fields always show the value that is in effect, including defaults, and only saves the options you changed. Options that do not apply are hidden (for example the start position until URL tracking is on). The cards are edited as YAML.
 
 ## Development
 

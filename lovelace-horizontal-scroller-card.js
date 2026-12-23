@@ -50,24 +50,18 @@ function hscNormalizeConfig(config) {
   if (!config || typeof config !== "object") {
     throw new Error("Invalid configuration");
   }
-  const raw = config.items !== undefined ? config.items : config.cards;
+  const raw = config.cards;
   if (!Array.isArray(raw) || raw.length === 0) {
-    throw new Error("Define at least one entry under 'items' (or 'cards')");
+    throw new Error("Define at least one card under 'cards'");
   }
   const items = raw.map((entry, index) => {
-    if (!entry || typeof entry !== "object") {
-      throw new Error(`Item ${index + 1} must be a mapping`);
+    if (!entry || typeof entry !== "object" || !entry.type) {
+      throw new Error(`Card ${index + 1} needs a 'type'`);
     }
-    const wrapped = entry.card !== undefined;
-    const card = wrapped ? entry.card : entry;
-    if (!card || typeof card !== "object" || !card.type) {
-      throw new Error(`Item ${index + 1} needs a card with a 'type'`);
-    }
-    return {
-      card,
-      path: wrapped ? entry.path : undefined,
-      width: wrapped ? entry.width : undefined,
-    };
+    /* 'scroller' holds this card's options for the row; it is not passed to the card. */
+    const { scroller, ...card } = entry;
+    const options = scroller && typeof scroller === "object" ? scroller : {};
+    return { card, path: options.path, width: options.width };
   });
 
   const merged = { ...HSC_DEFAULTS };
@@ -532,12 +526,12 @@ const HSC_LABELS = {
   height: "Height",
   gesture: "Scroll gesture",
   mouse_drag: "Drag with the mouse",
-  snap: "Snap to items",
-  gap: "Gap between items (px)",
+  snap: "Snap to cards",
+  gap: "Gap between cards (px)",
 };
 
 const HSC_HELPERS = {
-  track_url: "Match each item's path to the page address and mark the matching item as active.",
+  track_url: "Match each card's scroller path to the page address and mark the matching card as active.",
   start: "Where the row starts. Centered needs 'Follow the current URL'.",
   fade: "Fade out the row at the left edge, the right edge, both or neither. The spacers are added automatically.",
   fade_width: "Width of the fade, and of the touch area when scrolling from the edges.",
@@ -545,8 +539,8 @@ const HSC_HELPERS = {
   height: "'auto' fits the tallest item, or enter pixels or any CSS length.",
   gesture: "Scroll from anywhere in the row, or only by dragging or tapping the faded ends.",
   mouse_drag: "Let a mouse drag scroll the row (touch always scrolls natively).",
-  snap: "Settle on an item after a scroll.",
-  gap: "Space between items.",
+  snap: "Settle on a card after a scroll.",
+  gap: "Space between cards.",
 };
 
 function hscSelect(options) {
@@ -639,12 +633,6 @@ class HorizontalScrollerCardEditor extends HTMLElement {
     return `${help} (Default: ${HSC_DEFAULTS[schema.name]})`;
   };
 
-  _itemsKey() {
-    if (Array.isArray(this._config.items)) return "items";
-    if (Array.isArray(this._config.cards)) return "cards";
-    return "items";
-  }
-
   _build() {
     this._built = true;
     this.shadowRoot.innerHTML = `
@@ -657,8 +645,8 @@ class HorizontalScrollerCardEditor extends HTMLElement {
       </style>
       <ha-form></ha-form>
       <div class="section">
-        <div class="title">Items</div>
-        <div class="help">Each item is <code>card:</code> plus optional <code>path:</code> (for URL tracking) and <code>width:</code>. A plain list of cards under <code>cards:</code> also works.</div>
+        <div class="title">Cards</div>
+        <div class="help">A list of cards. Add <code>scroller:</code> with <code>path:</code> (for URL tracking) or <code>width:</code> to a card to set it for the row.</div>
         <div id="items"></div>
         <div class="error" id="error"></div>
       </div>`;
@@ -680,7 +668,7 @@ class HorizontalScrollerCardEditor extends HTMLElement {
         try {
           this._itemsChanged({ stopPropagation() {}, detail: { value: JSON.parse(this._area.value) } });
         } catch (err) {
-          this.shadowRoot.querySelector("#error").textContent = "Items must be valid JSON here.";
+          this.shadowRoot.querySelector("#error").textContent = "Cards must be valid JSON here.";
         }
       });
       holder.appendChild(this._area);
@@ -691,7 +679,7 @@ class HorizontalScrollerCardEditor extends HTMLElement {
     const data = this._formData();
     this._form.data = data;
     this._form.schema = this._schema(data);
-    const items = this._config[this._itemsKey()] || [];
+    const items = this._config.cards || [];
     const json = JSON.stringify(items);
     if (json !== this._lastItemsJson) {
       this._lastItemsJson = json;
@@ -720,13 +708,12 @@ class HorizontalScrollerCardEditor extends HTMLElement {
     const value = detail.value;
     const error = this.shadowRoot.querySelector("#error");
     if (!Array.isArray(value)) {
-      error.textContent = "Items must be a list.";
+      error.textContent = "Cards must be a list.";
       return;
     }
     error.textContent = "";
-    const key = this._itemsKey();
     this._lastItemsJson = JSON.stringify(value);
-    this._fire({ ...this._config, [key]: value });
+    this._fire({ ...this._config, cards: value });
   }
 
   _fire(config) {
