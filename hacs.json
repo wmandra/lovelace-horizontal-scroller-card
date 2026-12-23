@@ -1,5 +1,4 @@
 {
   "name": "Horizontal Scroller Card",
-  "render_readme": true,
-  "filename": "horizontal-scroller-card.js"
+  "filename": "lovelace-horizontal-scroller-card.js"
 }

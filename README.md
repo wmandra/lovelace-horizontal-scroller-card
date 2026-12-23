@@ -15,7 +15,7 @@ Typical uses: a navigation sub-row, a strip of room cards, a row of control tile
 
 ## Install
 
-Not released yet. For now, copy `dist/horizontal-scroller-card.js` to your `www` folder and add it as a dashboard resource (type: JavaScript module) with the URL `/local/horizontal-scroller-card.js`.
+Not released yet. For now, copy `lovelace-horizontal-scroller-card.js` to your `www` folder and add it as a dashboard resource (type: JavaScript module) with the URL `/local/lovelace-horizontal-scroller-card.js`.
 
 ## Configuration
 
@@ -108,7 +108,7 @@ The visual editor wraps Home Assistant's form so the fields always show the valu
 
 ## Development
 
-There is no build step: the card is the single file `dist/horizontal-scroller-card.js`.
+There is no build step: the card is the single file `lovelace-horizontal-scroller-card.js`.
 
 ```sh
 pip install playwright
