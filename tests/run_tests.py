@@ -1,6 +1,6 @@
 """Browser tests for the card, run in Chromium against tests/harness.html.
 
-Usage: CHROME_PATH=/usr/bin/google-chrome python3 tests/run_tests.py
+Usage: python3 tests/run_tests.py   (set CHROME_PATH to use an installed Chrome)
 """
 import functools
 import http.server
@@ -42,10 +42,11 @@ def run():
     server = serve()
     harness = f"http://127.0.0.1:{server.server_address[1]}/tests/harness.html"
     with sync_playwright() as p:
-        browser = p.chromium.launch(
-            executable_path=os.environ.get("CHROME_PATH", "/usr/bin/google-chrome"),
-            args=["--proxy-bypass-list=127.0.0.1"],
-        )
+        kwargs = {"args": ["--proxy-bypass-list=127.0.0.1"]}
+        if os.environ.get("CHROME_PATH"):
+            kwargs["executable_path"] = os.environ["CHROME_PATH"]
+            kwargs["args"].append("--no-sandbox")
+        browser = p.chromium.launch(**kwargs)
         page = browser.new_page(viewport={"width": 700, "height": 500})
         page.goto(harness)
 

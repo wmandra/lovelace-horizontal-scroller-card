@@ -112,11 +112,14 @@ There is no build step: the card is the single file `lovelace-horizontal-scrolle
 
 ```sh
 pip install playwright
+playwright install chromium
 python3 tests/run_tests.py
 ```
+
+Set `CHROME_PATH` to use an installed Chrome or Chromium instead.
 
 The tests open `tests/harness.html` in Chromium with simple stand-ins for `ha-card`, `ha-form` and the card helpers, and check the fades and spacers, URL tracking and centering, the edge and mouse gestures, heights, the background option, config validation and the editor.
 
 ## License
 
-To be decided.
+MIT
