@@ -67,6 +67,13 @@ def run():
         check("no mask when everything fits", mask in ("none", ""), mask)
         check("no spacers when everything fits", sw == ["none", "none"], sw)
 
+        # 2b. keep_spacers keeps the end spacing on a short row (no mask).
+        make(page, {**base, "cards": js(page, "items(2)"), "fade": "both", "fade_width": 40, "keep_spacers": True})
+        mask = js(page, f"{sr}.querySelector('.viewport').style.maskImage")
+        sw = js(page, f"[...{sr}.querySelectorAll('.spacer')].map(s => [s.style.display, s.style.width])")
+        check("keep_spacers shows spacers on a short row", sw == [["block", "32px"], ["block", "32px"]], sw)
+        check("keep_spacers adds no mask when nothing scrolls", mask in ("none", ""), mask)
+
         # 3. Fade left only.
         make(page, {**base, "cards": js(page, "items(10)"), "fade": "left"})
         sw = js(page, f"[...{sr}.querySelectorAll('.spacer')].map(s => s.style.display)")

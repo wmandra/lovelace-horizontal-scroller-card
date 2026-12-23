@@ -12,6 +12,7 @@ const HSC_DEFAULTS = Object.freeze({
   start: "left",
   fade: "none",
   fade_width: 48,
+  keep_spacers: false,
   background: true,
   height: "auto",
   gesture: "anywhere",
@@ -80,7 +81,7 @@ function hscNormalizeConfig(config) {
     }
     merged[key] = n;
   }
-  for (const key of ["track_url", "background", "mouse_drag", "snap"]) {
+  for (const key of ["track_url", "keep_spacers", "background", "mouse_drag", "snap"]) {
     merged[key] = Boolean(merged[key]);
   }
   if (merged.height !== "auto" && hscCssLength(merged.height) === null) {
@@ -333,8 +334,9 @@ class HorizontalScrollerCard extends HTMLElement {
     const spacerW = `${Math.max(0, c.fade_width - c.gap)}px`;
     const left = c.fade === "left" || c.fade === "both";
     const right = c.fade === "right" || c.fade === "both";
-    this._spacerS.style.display = over && left ? "block" : "none";
-    this._spacerE.style.display = over && right ? "block" : "none";
+    const pad = over || c.keep_spacers;
+    this._spacerS.style.display = pad && left ? "block" : "none";
+    this._spacerE.style.display = pad && right ? "block" : "none";
     this._spacerS.style.width = spacerW;
     this._spacerE.style.width = spacerW;
 
@@ -522,6 +524,7 @@ const HSC_LABELS = {
   start: "Start position",
   fade: "Edge fade",
   fade_width: "Fade width (px)",
+  keep_spacers: "Keep the end spacing",
   background: "Card background",
   height: "Height",
   gesture: "Scroll gesture",
@@ -535,6 +538,7 @@ const HSC_HELPERS = {
   start: "Where the row starts. Centered needs 'Follow the current URL'.",
   fade: "Fade out the row at the left edge, the right edge, both or neither. The spacers are added automatically.",
   fade_width: "Width of the fade, and of the touch area when scrolling from the edges.",
+  keep_spacers: "Keep the spacing at the faded ends even when everything fits, so a short row lines up with a long one.",
   background: "Turn off to remove the card background, border and shadow.",
   height: "'auto' fits the tallest item, or enter pixels or any CSS length.",
   gesture: "Scroll from anywhere in the row, or only by dragging or tapping the faded ends.",
@@ -604,6 +608,9 @@ class HorizontalScrollerCardEditor extends HTMLElement {
         name: "fade_width",
         selector: { number: { min: 0, max: 300, mode: "box", unit_of_measurement: "px" } },
       });
+    }
+    if (data.fade !== "none") {
+      schema.push({ name: "keep_spacers", selector: { boolean: {} } });
     }
     schema.push({
       name: "gesture",
