@@ -445,7 +445,7 @@ def run():
             """async () => {
               const host = document.getElementById('host'); host.innerHTML = ''; host.style.cssText = 'width:900px';
               const out = {};
-              for (const [label, n, w] of [['fits', 3, 900], ['tight', 3, 560], ['overflows', 8, 560]]) {
+              for (const [label, n, w] of [['fits', 3, 900], ['tight', 3, 520], ['overflows', 8, 560]]) {
                 host.innerHTML = ''; host.style.width = w + 'px';
                 const card = document.createElement('horizontal-scroller-card');
                 card.setConfig({cards: Array.from({length: n}, (_, k) => ({type: 'x', text: 'i' + k, w: 150, h: 60, scroller: {width: 150}})), fade: 'both', fade_width: 75, keep_spacers: true, gesture: 'edges', background: false});
@@ -459,6 +459,28 @@ def run():
         )
         check("the spacer is fade_width minus gap on every row", all(r[k][0] == "67px" and r[k][1] == "67px" for k in ("fits", "tight", "overflows")), r)
         check("only the row that does not fit counts as overflowing", r["fits"][2] is False and r["overflows"][2] is True, r)
+        check("a row whose cards fit but not with the left spacer counts as overflowing, like any other row", r["tight"][2] is True, r)
+
+        # The same fade on the right for the same cell, whatever the card widths: cards that fit only without
+        # the spacer get the fade just as a longer row does.
+        r = page.evaluate(
+            """async () => {
+              const host = document.getElementById('host'); host.style.cssText = 'width:520px';
+              const out = {};
+              for (const [label, widths] of [['three', [150, 150, 150]], ['eight', [150, 150, 150, 150, 150, 150, 150, 150]]]) {
+                host.innerHTML = '';
+                const card = document.createElement('horizontal-scroller-card');
+                card.setConfig({cards: widths.map((w, k) => ({type: 'x', text: 'i' + k, w, h: 60, scroller: {width: w}})), fade: 'both', fade_width: 75, keep_spacers: true, gesture: 'edges', background: false});
+                host.appendChild(card); await new Promise(r => setTimeout(r, 250));
+                const items = [...card.shadowRoot.querySelectorAll('.item')];
+                const cut = items.filter(i => i.getBoundingClientRect().right > host.getBoundingClientRect().right - 75);
+                out[label] = [card._overflowing, cut.length > 0 && cut.every(i => !!(i.style.maskImage || i.style.webkitMaskImage))];
+              }
+              host.style.cssText = '';
+              return out;
+            }"""
+        )
+        check("the right fade appears whenever a card reaches the edge, with few cards or many", r["three"] == [True, True] and r["eight"] == [True, True], r)
 
         browser.close()
     server.shutdown()

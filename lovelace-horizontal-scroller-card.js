@@ -339,19 +339,22 @@ class HorizontalScrollerCard extends HTMLElement {
     const first = this._itemEls[0];
     const last = this._itemEls[this._itemEls.length - 1];
     const content = last.offsetLeft + last.offsetWidth - first.offsetLeft;
-    const over = vp.clientWidth > 0 && content > vp.clientWidth + 1;
-    this._overflowing = over;
-    this._wrap.classList.toggle("over", over);
-
     const left = c.fade === "left" || c.fade === "both";
     const right = c.fade === "right" || c.fade === "both";
     /* The spacer is always fade_width minus the gap, on every row: the same inset everywhere. */
-    const spacer = `${Math.max(0, c.fade_width - c.gap)}px`;
+    const spacerPx = Math.max(0, c.fade_width - c.gap);
+    /* The row overflows when the cards, plus the left spacer that is kept in front of them, do not fit the
+       cell: that is exactly when the last card is cut off. The width of the cards never decides anything else. */
+    const leftInset = c.keep_spacers && left ? spacerPx + c.gap : 0;
+    const over = vp.clientWidth > 0 && leftInset + content > vp.clientWidth + 1;
+    this._overflowing = over;
+    this._wrap.classList.toggle("over", over);
+
     const pad = over || c.keep_spacers;
     this._spacerS.style.display = pad && left ? "block" : "none";
     this._spacerE.style.display = pad && right ? "block" : "none";
-    this._spacerS.style.width = spacer;
-    this._spacerE.style.width = spacer;
+    this._spacerS.style.width = `${spacerPx}px`;
+    this._spacerE.style.width = `${spacerPx}px`;
 
     let mask = "none";
     if (c.fade_mode === "viewport" && over && (left || right)) {
