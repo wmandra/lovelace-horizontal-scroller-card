@@ -13,6 +13,7 @@ const HSC_DEFAULTS = Object.freeze({
   fade: "none",
   fade_width: 48,
   keep_spacers: false,
+  item_fade: 0,
   background: true,
   height: "auto",
   gesture: "anywhere",
@@ -74,7 +75,7 @@ function hscNormalizeConfig(config) {
       throw new Error(`'${key}' must be one of: ${allowed.join(", ")}`);
     }
   }
-  for (const key of ["fade_width", "gap"]) {
+  for (const key of ["fade_width", "gap", "item_fade"]) {
     const n = Number(merged[key]);
     if (!Number.isFinite(n) || n < 0) {
       throw new Error(`'${key}' must be a number of pixels, 0 or more`);
@@ -266,7 +267,16 @@ class HorizontalScrollerCard extends HTMLElement {
       this._viewport.style.height = "100%";
       this._track.style.height = "100%";
     }
-    root.querySelector("#user").textContent =
+    let itemFade = "";
+    if (c.item_fade > 0) {
+      const w = `${c.item_fade}px`;
+      const grad = (dir) => `linear-gradient(to ${dir}, transparent, #000 ${w}, #000 calc(100% - ${w}), transparent)`;
+      const images = `${grad("right")}, ${grad("bottom")}`;
+      itemFade =
+        `.item { -webkit-mask-image: ${images}; -webkit-mask-composite: source-in; ` +
+        `mask-image: ${images}; mask-composite: intersect; }`;
+    }
+    root.querySelector("#user").textContent = itemFade +
       `${c.item_style ? `.item { ${c.item_style} }` : ""}` +
       `${c.active_item_style ? `.item.active { ${c.active_item_style} }` : ""}`;
 
@@ -525,6 +535,7 @@ const HSC_LABELS = {
   fade: "Edge fade",
   fade_width: "Fade width (px)",
   keep_spacers: "Keep the end spacing",
+  item_fade: "Soften the edges of each card (px)",
   background: "Card background",
   height: "Height",
   gesture: "Scroll gesture",
@@ -538,6 +549,7 @@ const HSC_HELPERS = {
   start: "Where the row starts. Centered needs 'Follow the current URL'.",
   fade: "Fade out the row at the left edge, the right edge, both or neither. The spacers are added automatically.",
   fade_width: "Width of the fade, and of the touch area when scrolling from the edges.",
+  item_fade: "Fade the outer edge of every card into the background by this many pixels. 0 is off.",
   keep_spacers: "Keep the spacing at the faded ends even when everything fits, so a short row lines up with a long one.",
   background: "Turn off to remove the card background, border and shadow.",
   height: "'auto' fits the tallest item, or enter pixels or any CSS length.",
@@ -626,6 +638,10 @@ class HorizontalScrollerCardEditor extends HTMLElement {
     schema.push({
       name: "gap",
       selector: { number: { min: 0, max: 100, mode: "box", unit_of_measurement: "px" } },
+    });
+    schema.push({
+      name: "item_fade",
+      selector: { number: { min: 0, max: 60, mode: "box", unit_of_measurement: "px" } },
     });
     schema.push({ name: "height", selector: { text: {} } });
     schema.push({ name: "background", selector: { boolean: {} } });

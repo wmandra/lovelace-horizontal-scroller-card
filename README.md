@@ -47,6 +47,7 @@ cards:
 | `gesture` | `anywhere` | `anywhere` is plain native scrolling. `edges` only scrolls by dragging or tapping the ends (a tap scrolls about one page). |
 | `mouse_drag` | `true` | With `anywhere`: let a mouse drag scroll the row (touch always scrolls natively). A drag needs about 10 pixels of movement and does not trigger a click. |
 | `snap` | `false` | Settle on a card after a scroll. |
+| `item_fade` | `0` | Soften the edges of every card: the outer edge of each card fades into the background over this many pixels (a mask on the wrapper, so it works with any card). `0` turns it off. Text and icons within that distance of an edge fade too. |
 | `gap` | `8` | Space between cards in pixels. |
 | `height` | `auto` | `auto` fits the tallest card. Or a number of pixels, or any CSS length. |
 | `background` | `true` | `false` removes the card background, border and shadow, so only the items show. |

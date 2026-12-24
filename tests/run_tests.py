@@ -74,6 +74,16 @@ def run():
         check("keep_spacers shows spacers on a short row", sw == [["block", "32px"], ["block", "32px"]], sw)
         check("keep_spacers adds no mask when nothing scrolls", mask in ("none", ""), mask)
 
+        # 2c. item_fade masks every item's edges.
+        make(page, {**base, "cards": js(page, "items(3)"), "item_fade": 14})
+        im = js(page, f"getComputedStyle({sr}.querySelector('.item')).webkitMaskImage || getComputedStyle({sr}.querySelector('.item')).maskImage")
+        check("item_fade masks each item with two gradients", im.count("linear-gradient") == 2 and "14px" in im, im)
+        n = js(page, f"[...{sr}.querySelectorAll('.item')].filter(e => (getComputedStyle(e).webkitMaskImage || getComputedStyle(e).maskImage).includes('linear-gradient')).length")
+        check("item_fade applies to every item", n == 3, n)
+        make(page, {**base, "cards": js(page, "items(3)")})
+        im = js(page, f"getComputedStyle({sr}.querySelector('.item')).webkitMaskImage || getComputedStyle({sr}.querySelector('.item')).maskImage")
+        check("no item mask by default", im in ("none", ""), im)
+
         # 3. Fade left only.
         make(page, {**base, "cards": js(page, "items(10)"), "fade": "left"})
         sw = js(page, f"[...{sr}.querySelectorAll('.spacer')].map(s => s.style.display)")
