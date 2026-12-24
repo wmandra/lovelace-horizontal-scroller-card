@@ -312,6 +312,8 @@ def run():
               ed.setConfig({type: 'custom:horizontal-scroller-card', cards: [{type: 'a'}, {type: 'b', scroller: {width: 120, path: 'x'}}]});
               const q = (s) => ed.shadowRoot.querySelector(s);
               const out = {};
+              out.groupsExpanded = JSON.parse(JSON.stringify(ed.shadowRoot.querySelector('ha-form').schema));
+              out.order = [...ed.shadowRoot.querySelector('#items').children].map(e => e.className).filter(c => c === 'cardeditor' || c === 'itemform');
               out.tabs = [...ed.shadowRoot.querySelectorAll('.tab:not(.add)')].map(b => b.textContent);
               out.first = q('hui-card-element-editor').dataset.type;
               out.noYaml = !q('ha-yaml-editor') && !q('textarea');
@@ -348,6 +350,8 @@ def run():
               return out;
             }"""
         )
+        check("the groups start collapsed", all(not g.get("expanded") for g in r["groupsExpanded"]), r["groupsExpanded"])
+        check("the card editor comes before width and path", r["order"] == ["cardeditor", "itemform"], r["order"])
         check("one tab per card", r["tabs"] == ["1", "2"], r["tabs"])
         check("each card gets its own visual editor and no YAML list", r["first"] == "a" and r["noYaml"], r)
         check("selecting a tab shows that card", r["second"] == "b", r["second"])

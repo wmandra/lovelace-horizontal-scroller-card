@@ -721,8 +721,8 @@ class HorizontalScrollerCardEditor extends HTMLElement {
 
     /* Nameless expandable groups write their fields straight into the top-level data. */
     return [
-      { type: "expandable", title: "Behavior", icon: "mdi:gesture-swipe-horizontal", expanded: true, schema: behavior },
-      { type: "expandable", title: "Appearance", icon: "mdi:palette-outline", expanded: true, schema: appearance },
+      { type: "expandable", title: "Behavior", icon: "mdi:gesture-swipe-horizontal", schema: behavior },
+      { type: "expandable", title: "Appearance", icon: "mdi:palette-outline", schema: appearance },
     ];
   }
 
@@ -753,6 +753,7 @@ class HorizontalScrollerCardEditor extends HTMLElement {
         .iconbtn:hover { background: var(--secondary-background-color); }
         .iconbtn[disabled] { opacity: 0.35; cursor: default; pointer-events: none; }
         .cardeditor { margin-top: 4px; }
+        .itemform { display: block; margin-top: 16px; }
         .error { color: var(--error-color, #db4437); font-size: 12px; }
       </style>
       <ha-form></ha-form>
@@ -804,8 +805,8 @@ class HorizontalScrollerCardEditor extends HTMLElement {
     this._holder.innerHTML = `
       <div class="tabs"></div>
       <div class="toolbar"></div>
-      <ha-form class="itemform"></ha-form>
-      <div class="cardeditor"></div>`;
+      <div class="cardeditor"></div>
+      <ha-form class="itemform"></ha-form>`;
     this._tabsEl = this._holder.querySelector(".tabs");
     this._toolbarEl = this._holder.querySelector(".toolbar");
     this._itemForm = this._holder.querySelector(".itemform");
