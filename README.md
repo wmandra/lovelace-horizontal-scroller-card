@@ -43,6 +43,7 @@ cards:
 | `start` | `left` | `left` or `center`. `center` scrolls the active card to the middle (needs `track_url`). Without tracking there is no active card, so the row starts at the left. |
 | `fade` | `none` | `none`, `left`, `right` or `both`. The row fades out at those edges. |
 | `fade_width` | `48` | Width of the fade in pixels. Also the width of the touch area when `gesture` is `edges`. |
+| `fade_mode` | `items` | How the edge fade is drawn. `items` masks each card at the edges, so a card with a blurred background (`backdrop-filter`) still blurs what is behind the row. `viewport` masks the whole row with one gradient, which is simpler but makes every card inside lose its backdrop blur. |
 | `keep_spacers` | `false` | Keep the spacing at the faded ends when everything fits and nothing scrolls, so a short row lines up with a long one. |
 | `gesture` | `anywhere` | `anywhere` is plain native scrolling. `edges` only scrolls by dragging or tapping the ends (a tap scrolls about one page). |
 | `mouse_drag` | `true` | With `anywhere`: let a mouse drag scroll the row (touch always scrolls natively). A drag needs about 10 pixels of movement and does not trigger a click. |

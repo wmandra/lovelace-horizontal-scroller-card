@@ -12,6 +12,7 @@ const HSC_DEFAULTS = Object.freeze({
   start: "left",
   fade: "none",
   fade_width: 48,
+  fade_mode: "items",
   keep_spacers: false,
   item_fade: 0,
   background: true,
@@ -25,6 +26,7 @@ const HSC_DEFAULTS = Object.freeze({
 const HSC_ENUMS = {
   start: ["left", "center"],
   fade: ["none", "left", "right", "both"],
+  fade_mode: ["items", "viewport"],
   gesture: ["anywhere", "edges"],
 };
 
@@ -351,7 +353,7 @@ class HorizontalScrollerCard extends HTMLElement {
     this._spacerE.style.width = spacerW;
 
     let mask = "none";
-    if (over && (left || right)) {
+    if (c.fade_mode === "viewport" && over && (left || right)) {
       const w = c.fade_width;
       const stops = [
         left ? `transparent 0, #000 ${w}px` : "#000 0",
@@ -362,7 +364,51 @@ class HorizontalScrollerCard extends HTMLElement {
     this._viewport.style.maskImage = mask;
     this._viewport.style.webkitMaskImage = mask;
 
+    this._updateItemFades();
     if (!this._userInteracted) this._centerActive(false);
+  }
+
+  // The edge fade is drawn as a mask on each card, not on the whole row. A
+  // mask on the row makes it a "backdrop root", and a card inside it can no
+  // longer blur what is behind the row (backdrop-filter shows nothing).
+  _scheduleFades() {
+    if (this._fadeFrame || !this._config || this._config.fade_mode !== "items") return;
+    this._fadeFrame = requestAnimationFrame(() => {
+      this._fadeFrame = 0;
+      this._updateItemFades();
+    });
+  }
+
+  _updateItemFades() {
+    const c = this._config;
+    const vp = this._viewport;
+    if (!c || !vp || c.fade_mode !== "items") return;
+    const left = c.fade === "left" || c.fade === "both";
+    const right = c.fade === "right" || c.fade === "both";
+    const active = !!this._overflowing && (left || right);
+    const w = vp.clientWidth;
+    const f = c.fade_width;
+    const vpLeft = vp.getBoundingClientRect().left;
+    const rects = this._itemEls.map((el) => el.getBoundingClientRect().left - vpLeft);
+    const edge = c.item_fade > 0 ? `${c.item_fade}px` : null;
+    const grad = (dir) => `linear-gradient(to ${dir}, transparent, #000 ${edge}, #000 calc(100% - ${edge}), transparent)`;
+    this._itemEls.forEach((el, i) => {
+      const x = rects[i];
+      const images = [];
+      if (active && left && x < f) images.push(`linear-gradient(to right, transparent ${(-x).toFixed(1)}px, #000 ${(f - x).toFixed(1)}px)`);
+      if (active && right && x + el.offsetWidth > w - f) images.push(`linear-gradient(to right, #000 ${(w - x - f).toFixed(1)}px, transparent ${(w - x).toFixed(1)}px)`);
+      if (edge) images.push(grad("right"), grad("bottom"));
+      if (!images.length) {
+        el.style.removeProperty("mask-image");
+        el.style.removeProperty("-webkit-mask-image");
+        return;
+      }
+      const value = images.join(", ");
+      el.style.setProperty("-webkit-mask-image", value);
+      el.style.setProperty("mask-image", value);
+      el.style.setProperty("-webkit-mask-composite", "source-in");
+      el.style.setProperty("mask-composite", "intersect");
+    });
   }
 
   _currentPath() {
@@ -421,6 +467,7 @@ class HorizontalScrollerCard extends HTMLElement {
     const mark = () => {
       this._userInteracted = true;
     };
+    vp.addEventListener("scroll", () => this._scheduleFades(), { passive: true });
     vp.addEventListener("wheel", mark, { passive: true });
     vp.addEventListener("touchstart", mark, { passive: true });
     vp.addEventListener("pointerdown", (e) => {
@@ -535,6 +582,7 @@ const HSC_LABELS = {
   fade: "Edge fade",
   fade_width: "Fade width (px)",
   keep_spacers: "Keep the end spacing",
+  fade_mode: "How the edge fade is drawn",
   item_fade: "Soften the edges of each card (px)",
   background: "Card background",
   height: "Height",
@@ -549,6 +597,7 @@ const HSC_HELPERS = {
   start: "Where the row starts. Centered needs 'Follow the current URL'.",
   fade: "Fade out the row at the left edge, the right edge, both or neither. The spacers are added automatically.",
   fade_width: "Width of the fade, and of the touch area when scrolling from the edges.",
+  fade_mode: "Cards fades each card at the edges, which keeps a blurred card background working. Row fades the whole row with one mask, but a card inside cannot blur what is behind the row.",
   item_fade: "Fade the outer edge of every card into the background by this many pixels. 0 is off.",
   keep_spacers: "Keep the spacing at the faded ends even when everything fits, so a short row lines up with a long one.",
   background: "Turn off to remove the card background, border and shadow.",
@@ -622,6 +671,13 @@ class HorizontalScrollerCardEditor extends HTMLElement {
       });
     }
     if (data.fade !== "none") {
+      schema.push({
+        name: "fade_mode",
+        selector: hscSelect([
+          { value: "items", label: "Cards" },
+          { value: "viewport", label: "Row" },
+        ]),
+      });
       schema.push({ name: "keep_spacers", selector: { boolean: {} } });
     }
     schema.push({

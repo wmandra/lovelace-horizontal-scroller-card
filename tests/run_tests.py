@@ -54,7 +54,7 @@ def run():
         base = {"type": "custom:horizontal-scroller-card"}
 
         # 1. Overflowing row with fade on both sides: mask and spacers present.
-        make(page, {**base, "cards": js(page, "items(10)"), "fade": "both", "fade_width": 40, "gap": 8})
+        make(page, {**base, "cards": js(page, "items(10)"), "fade": "both", "fade_width": 40, "gap": 8, "fade_mode": "viewport"})
         mask = js(page, f"{sr}.querySelector('.viewport').style.maskImage")
         check("fade both builds a mask when the row overflows", "linear-gradient" in mask, mask)
         sw = js(page, f"[...{sr}.querySelectorAll('.spacer')].map(s => [s.style.display, s.style.width])")
@@ -83,6 +83,28 @@ def run():
         make(page, {**base, "cards": js(page, "items(3)")})
         im = js(page, f"getComputedStyle({sr}.querySelector('.item')).webkitMaskImage || getComputedStyle({sr}.querySelector('.item')).maskImage")
         check("no item mask by default", im in ("none", ""), im)
+
+        # 2d. fade_mode items: the fade is on each card, the row has no mask.
+        make(page, {**base, "cards": js(page, "items(10)"), "fade": "both", "fade_width": 40, "gap": 8})
+        mask = js(page, f"{sr}.querySelector('.viewport').style.maskImage")
+        check("items mode leaves the row unmasked", mask in ("none", ""), mask)
+        m = js(page, f"[...{sr}.querySelectorAll('.item')].map(e => e.style.maskImage || e.style.webkitMaskImage || '')")
+        check("a row at rest starts clear of the fade (the spacer)", m[0] == "", m[0])
+        check("the last card is faded on its right edge", "linear-gradient" in m[9], m[9])
+        js(page, f"{sr}.querySelector('.viewport').scrollLeft = 200")
+        page.wait_for_timeout(120)
+        m2 = js(page, f"[...{sr}.querySelectorAll('.item')].map(e => e.style.maskImage || e.style.webkitMaskImage || '')")
+        check("fades follow the scroll", m2 != m and any("linear-gradient" in x for x in m2), m2)
+        check("a card clear of both edges is not masked", "" in m2, m2)
+        make(page, {**base, "cards": js(page, "items(2)"), "fade": "both"})
+        m = js(page, f"[...{sr}.querySelectorAll('.item')].map(e => e.style.maskImage || e.style.webkitMaskImage || '')")
+        check("a row that fits has no card masks", all(x == "" for x in m), m)
+        make(page, {**base, "cards": js(page, "items(10)"), "fade": "both", "fade_width": 40, "item_fade": 6})
+        js(page, f"{sr}.querySelector('.viewport').scrollLeft = 100")
+        page.wait_for_timeout(120)
+        m = js(page, f"[...{sr}.querySelectorAll('.item')].map(e => e.style.maskImage || e.style.webkitMaskImage || '')")
+        check("item_fade and the edge fade combine", any(x.count("linear-gradient") == 3 and "6px" in x for x in m) and all("6px" in x for x in m), m)
+        check("fade_mode is validated", "fade_mode" in js(page, "(() => { try { document.createElement('horizontal-scroller-card').setConfig({ cards: [{type:'x'}], fade_mode: 'z' }); return ''; } catch (e) { return e.message; } })()"))
 
         # 3. Fade left only.
         make(page, {**base, "cards": js(page, "items(10)"), "fade": "left"})
