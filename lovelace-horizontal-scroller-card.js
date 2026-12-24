@@ -345,18 +345,23 @@ class HorizontalScrollerCard extends HTMLElement {
 
     const left = c.fade === "left" || c.fade === "both";
     const right = c.fade === "right" || c.fade === "both";
-    /* When everything fits, kept spacers only take what is left over (centering the cards), so a
-       narrower cell never makes a row that fits start scrolling. */
-    let spacer = Math.max(0, c.fade_width - c.gap);
+    /* Kept spacers keep the row lined up with a long one, so the left spacer stays full size as long as the
+       cards plus it fit; the right spacer takes what is left after that. Only when even that does not fit
+       do they shrink, so a row that fits never starts scrolling in a narrow cell. */
+    const full = Math.max(0, c.fade_width - c.gap);
+    let spacerL = full;
+    let spacerR = full;
     if (!over && c.keep_spacers) {
-      const n = (left ? 1 : 0) + (right ? 1 : 0);
-      if (n) spacer = Math.max(0, Math.min(spacer, (vp.clientWidth - content - n * c.gap) / n));
+      let free = vp.clientWidth - content;
+      spacerL = left ? Math.max(0, Math.min(full, free - c.gap)) : 0;
+      if (spacerL > 0) free -= spacerL + c.gap;
+      spacerR = right ? Math.max(0, Math.min(full, free - c.gap)) : 0;
     }
-    const pad = (over || c.keep_spacers) && spacer > 0;
-    this._spacerS.style.display = pad && left ? "block" : "none";
-    this._spacerE.style.display = pad && right ? "block" : "none";
-    this._spacerS.style.width = `${spacer}px`;
-    this._spacerE.style.width = `${spacer}px`;
+    const padOn = over || c.keep_spacers;
+    this._spacerS.style.display = padOn && left && spacerL > 0 ? "block" : "none";
+    this._spacerE.style.display = padOn && right && spacerR > 0 ? "block" : "none";
+    this._spacerS.style.width = `${spacerL}px`;
+    this._spacerE.style.width = `${spacerR}px`;
 
     let mask = "none";
     if (c.fade_mode === "viewport" && over && (left || right)) {

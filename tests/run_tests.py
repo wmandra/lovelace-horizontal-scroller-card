@@ -451,7 +451,7 @@ def run():
               const out = {};
               for (const w of [900, 560, 480]) {
                 host.style.width = w + 'px'; await new Promise(r => setTimeout(r, 250));
-                out['fit' + w] = [vp.clientWidth, vp.scrollWidth, card._overflowing];
+                out['fit' + w] = [vp.clientWidth, vp.scrollWidth, card._overflowing, card.shadowRoot.querySelector('.spacer.start').style.width];
               }
               host.style.width = '400px'; await new Promise(r => setTimeout(r, 250));
               out.over = [vp.clientWidth, vp.scrollWidth, card._overflowing, [...card.shadowRoot.querySelectorAll('.item')].some(i => i.style.maskImage || i.style.webkitMaskImage), card.shadowRoot.querySelector('.spacer.start').style.width];
@@ -460,6 +460,7 @@ def run():
             }"""
         )
         check("a row that fits does not scroll, however narrow the cell (keep_spacers)", all(r[k][1] <= r[k][0] and r[k][2] is False for k in ("fit900", "fit560", "fit480")), r)
+        check("the left spacer keeps its full width while the cards plus it fit", r["fit900"][3] == "67px" and r["fit560"][3] == "67px", [r["fit900"][3], r["fit560"][3]])
         check("a row that does not fit still scrolls with full spacers and fades", r["over"][2] is True and r["over"][3] is True and r["over"][4] == "67px", r["over"])
 
         browser.close()
