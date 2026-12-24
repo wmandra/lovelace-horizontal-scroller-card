@@ -109,7 +109,7 @@ cards:
 
 ## Editor
 
-The visual editor wraps Home Assistant's form so the fields always show the value that is in effect, including defaults, and only saves the options you changed. Options that do not apply are hidden (for example the start position until URL tracking is on). The cards are edited as YAML.
+The visual editor wraps Home Assistant's form so the fields always show the value that is in effect, including defaults, and only saves the options you changed. Options that do not apply are hidden (for example the start position until URL tracking is on). The options are grouped under Behavior and Appearance. The cards work like the cards of a horizontal stack: one tab per card, each with its own visual editor (with a switch to code), plus buttons to move, copy, cut and delete, and a plus tab that opens the card picker. The card's width and path in the row are edited right under the tabs; they are saved under `scroller:` on that card and are never shown to the card's own editor. If Home Assistant's card editor is not available, the cards fall back to one YAML list.
 
 ## Development
 

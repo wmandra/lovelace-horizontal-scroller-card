@@ -294,6 +294,74 @@ def run():
         check("editor drops options set back to the default", "fade" not in r["afterReset"] and "track_url" not in r["afterReset"], r["afterReset"])
         check("editor keeps type and cards", r["afterReset"].get("type") == "custom:horizontal-scroller-card" and r["afterReset"].get("cards") == [{"type": "a"}], r["afterReset"])
 
+        # 16. Editor with Home Assistant's card editor present: one tab per card.
+        r = page.evaluate(
+            """async () => {
+              customElements.define('hui-card-element-editor', class extends HTMLElement {
+                set value(v) { this._v = v; this.dataset.type = v.type; }
+                toggleMode() { window.__toggled = true; }
+                emit(config) { this.dispatchEvent(new CustomEvent('config-changed', {detail: {config, guiModeAvailable: true}})); }
+              });
+              customElements.define('hui-card-picker', class extends HTMLElement {
+                pick(config) { this.dispatchEvent(new CustomEvent('config-changed', {detail: {config}})); }
+              });
+              const ed = document.createElement('horizontal-scroller-card-editor');
+              document.body.appendChild(ed);
+              const events = [];
+              ed.addEventListener('config-changed', e => events.push(e.detail.config));
+              ed.setConfig({type: 'custom:horizontal-scroller-card', cards: [{type: 'a'}, {type: 'b', scroller: {width: 120, path: 'x'}}]});
+              const q = (s) => ed.shadowRoot.querySelector(s);
+              const out = {};
+              out.tabs = [...ed.shadowRoot.querySelectorAll('.tab:not(.add)')].map(b => b.textContent);
+              out.first = q('hui-card-element-editor').dataset.type;
+              out.noYaml = !q('ha-yaml-editor') && !q('textarea');
+              q('.tab:nth-child(2)').click();
+              out.second = q('hui-card-element-editor').dataset.type;
+              out.options = {...q('.itemform').data};
+              // the card editor never sees the 'scroller' options
+              out.stripped = q('hui-card-element-editor')._v.scroller === undefined;
+              // editing the card keeps its options
+              q('hui-card-element-editor').emit({type: 'b', entity: 'e.1'});
+              out.afterEdit = events[events.length - 1].cards[1];
+              // editing the options keeps the card
+              q('.itemform').dispatchEvent(new CustomEvent('value-changed', {detail: {value: {width: '200', path: ''}}}));
+              out.afterOptions = events[events.length - 1].cards[1];
+              // move before
+              q('.toolbar .prev').click();
+              out.afterMove = events[events.length - 1].cards.map(c => c.type);
+              out.selectedAfterMove = ed.shadowRoot.querySelector('.tab.active').textContent;
+              // toggle forwards to the card editor
+              q('.toolbar .toggle').click();
+              out.toggled = window.__toggled === true;
+              // add: picker, then a new card is appended and selected
+              q('.tab.add').click();
+              out.picker = !!q('hui-card-picker');
+              q('hui-card-picker').pick({type: 'c'});
+              out.afterAdd = events[events.length - 1].cards.map(c => c.type);
+              out.selectedAfterAdd = ed.shadowRoot.querySelector('.tab.active').textContent;
+              // copy puts the card on the dashboard clipboard
+              q('.toolbar .copy').click();
+              out.clip = sessionStorage.getItem('dashboardCardClipboard');
+              // delete
+              q('.toolbar .delete').click();
+              out.afterDelete = events[events.length - 1].cards.map(c => c.type);
+              return out;
+            }"""
+        )
+        check("one tab per card", r["tabs"] == ["1", "2"], r["tabs"])
+        check("each card gets its own visual editor and no YAML list", r["first"] == "a" and r["noYaml"], r)
+        check("selecting a tab shows that card", r["second"] == "b", r["second"])
+        check("width and path are edited next to the card", r["options"] == {"width": 120, "path": "x"}, r["options"])
+        check("the card editor never sees the scroller options", r["stripped"])
+        check("editing a card keeps its scroller options", r["afterEdit"] == {"type": "b", "entity": "e.1", "scroller": {"width": 120, "path": "x"}}, r["afterEdit"])
+        check("editing the options keeps the card and drops empty ones", r["afterOptions"] == {"type": "b", "entity": "e.1", "scroller": {"width": 200}}, r["afterOptions"])
+        check("a card moves before its neighbour and stays selected", r["afterMove"] == ["b", "a"] and r["selectedAfterMove"] == "1", (r["afterMove"], r["selectedAfterMove"]))
+        check("the code toggle reaches the card editor", r["toggled"])
+        check("the plus tab shows the card picker", r["picker"])
+        check("a picked card is appended and selected", r["afterAdd"] == ["b", "a", "c"] and r["selectedAfterAdd"] == "3", (r["afterAdd"], r["selectedAfterAdd"]))
+        check("copy uses the dashboard clipboard", r["clip"] == '{"type":"c"}', r["clip"])
+        check("a card can be deleted", r["afterDelete"] == ["b", "a"], r["afterDelete"])
+
         browser.close()
     server.shutdown()
 

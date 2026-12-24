@@ -620,6 +620,17 @@ class HorizontalScrollerCardEditor extends HTMLElement {
     this._hass = null;
     this._lastItemsJson = null;
     this._built = false;
+    this._lovelace = null;
+    this._selected = 0;
+    this._guiMode = true;
+    this._guiAvailable = true;
+    this._cardKey = null;
+  }
+
+  set lovelace(lovelace) {
+    this._lovelace = lovelace;
+    if (this._cardEditor) this._cardEditor.lovelace = lovelace;
+    if (this._picker) this._picker.lovelace = lovelace;
   }
 
   setConfig(config) {
@@ -631,6 +642,9 @@ class HorizontalScrollerCardEditor extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     if (this._form) this._form.hass = hass;
+    if (this._itemForm) this._itemForm.hass = hass;
+    if (this._cardEditor) this._cardEditor.hass = hass;
+    if (this._picker) this._picker.hass = hass;
     if (this._yaml) this._yaml.hass = hass;
   }
 
@@ -728,12 +742,22 @@ class HorizontalScrollerCardEditor extends HTMLElement {
         .title { font-weight: 500; margin-bottom: 4px; }
         .help { color: var(--secondary-text-color); font-size: 12px; margin-bottom: 8px; }
         textarea { width: 100%; min-height: 160px; box-sizing: border-box; font-family: monospace; }
+        .tabs { display: flex; align-items: center; border-bottom: 1px solid var(--divider-color); overflow-x: auto; }
+        .tab { appearance: none; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--secondary-text-color); font: inherit; font-weight: 500; padding: 12px 16px; cursor: pointer; flex: 0 0 auto; }
+        .tab.active { color: var(--primary-color); border-bottom-color: var(--primary-color); }
+        .tab.add { margin-left: auto; padding: 8px 12px; }
+        .toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 8px 0; color: var(--secondary-text-color); }
+        .toolbar .grow { flex: 1; }
+        .toolbar button, .tab.add { color: var(--secondary-text-color); }
+        .iconbtn { appearance: none; background: none; border: 0; border-radius: 50%; width: 40px; height: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: inherit; }
+        .iconbtn:hover { background: var(--secondary-background-color); }
+        .iconbtn[disabled] { opacity: 0.35; cursor: default; pointer-events: none; }
+        .cardeditor { margin-top: 4px; }
         .error { color: var(--error-color, #db4437); font-size: 12px; }
       </style>
       <ha-form></ha-form>
       <div class="section">
         <div class="title">Cards</div>
-        <div class="help">A list of cards. Add <code>scroller:</code> with <code>path:</code> (for URL tracking) or <code>width:</code> to a card to set it for the row.</div>
         <div id="items"></div>
         <div class="error" id="error"></div>
       </div>`;
@@ -743,7 +767,20 @@ class HorizontalScrollerCardEditor extends HTMLElement {
     this._form.addEventListener("value-changed", (ev) => this._formChanged(ev));
     if (this._hass) this._form.hass = this._hass;
 
-    const holder = this.shadowRoot.querySelector("#items");
+    this._holder = this.shadowRoot.querySelector("#items");
+  }
+
+  /* One tab per card, each with its own visual editor (like the stack cards), when Home Assistant's
+     card editor is available. Otherwise the cards are one YAML list. */
+  _useCardEditor() {
+    return !!customElements.get("hui-card-element-editor");
+  }
+
+  _buildFallback() {
+    const holder = this._holder;
+    holder.innerHTML = '<div class="help">A list of cards. Add <code>scroller:</code> with <code>path:</code> (for URL tracking) or <code>width:</code> to a card to set it for the row.</div>';
+    this._cardEditor = null;
+    this._picker = null;
     if (customElements.get("ha-yaml-editor")) {
       this._yaml = document.createElement("ha-yaml-editor");
       this._yaml.addEventListener("value-changed", (ev) => this._itemsChanged(ev));
@@ -760,12 +797,256 @@ class HorizontalScrollerCardEditor extends HTMLElement {
       });
       holder.appendChild(this._area);
     }
+    this._mode = "fallback";
+  }
+
+  _buildCards() {
+    this._holder.innerHTML = `
+      <div class="tabs"></div>
+      <div class="toolbar"></div>
+      <ha-form class="itemform"></ha-form>
+      <div class="cardeditor"></div>`;
+    this._tabsEl = this._holder.querySelector(".tabs");
+    this._toolbarEl = this._holder.querySelector(".toolbar");
+    this._itemForm = this._holder.querySelector(".itemform");
+    this._itemForm.computeLabel = (schema) => ({ width: "Width in the row", path: "Path (for URL tracking)" }[schema.name] || schema.name);
+    this._itemForm.computeHelper = (schema) =>
+      ({
+        width: "Pixels or any CSS length. Leave empty for the card's own width.",
+        path: "The page this card goes to. The card is marked active when the address matches.",
+      }[schema.name]);
+    this._itemForm.schema = [
+      { name: "width", selector: { text: {} } },
+      { name: "path", selector: { text: {} } },
+    ];
+    this._itemForm.addEventListener("value-changed", (ev) => this._itemOptionsChanged(ev));
+    if (this._hass) this._itemForm.hass = this._hass;
+    this._editorHolder = this._holder.querySelector(".cardeditor");
+    this._yaml = null;
+    this._area = null;
+    this._cardKey = null;
+    this._mode = "cards";
+  }
+
+  _cards() {
+    return Array.isArray(this._config.cards) ? this._config.cards : [];
+  }
+
+  _split(entry) {
+    const { scroller, ...card } = entry || {};
+    return { card, options: scroller && typeof scroller === "object" ? scroller : {} };
+  }
+
+  _join(card, options) {
+    const clean = {};
+    for (const [k, v] of Object.entries(options || {})) {
+      if (v !== undefined && v !== null && v !== "") clean[k] = v;
+    }
+    return Object.keys(clean).length ? { ...card, scroller: clean } : { ...card };
+  }
+
+  _renderCards() {
+    const cards = this._cards();
+    if (this._selected > cards.length) this._selected = cards.length;
+    if (this._selected < 0) this._selected = 0;
+    const sel = this._selected;
+    const adding = sel >= cards.length;
+
+    this._tabsEl.innerHTML = "";
+    cards.forEach((_, i) => {
+      const b = document.createElement("button");
+      b.className = `tab${i === sel ? " active" : ""}`;
+      b.textContent = String(i + 1);
+      b.addEventListener("click", () => this._select(i));
+      this._tabsEl.appendChild(b);
+    });
+    const add = document.createElement("button");
+    add.className = `tab add${adding ? " active" : ""}`;
+    add.title = "Add card";
+    add.innerHTML = '<ha-icon icon="mdi:plus"></ha-icon>';
+    add.addEventListener("click", () => this._select(cards.length));
+    this._tabsEl.appendChild(add);
+
+    this._toolbarEl.innerHTML = "";
+    this._itemForm.hidden = adding;
+    if (adding) {
+      this._renderCardEditor(null);
+      return;
+    }
+    const btn = (icon, title, action, disabled) => {
+      const b = document.createElement("button");
+      b.className = "iconbtn";
+      b.title = title;
+      b.disabled = !!disabled;
+      b.innerHTML = `<ha-icon icon="${icon}"></ha-icon>`;
+      b.addEventListener("click", action);
+      this._toolbarEl.appendChild(b);
+      return b;
+    };
+    const toggle = btn(this._guiMode ? "mdi:code-braces" : "mdi:list-box-outline", this._guiMode ? "Show code editor" : "Show visual editor", () => {
+      if (this._cardEditor && this._cardEditor.toggleMode) this._cardEditor.toggleMode();
+    }, !this._guiAvailable);
+    toggle.classList.add("toggle");
+    const grow = document.createElement("span");
+    grow.className = "grow";
+    this._toolbarEl.appendChild(grow);
+    btn("mdi:arrow-left", "Move before", () => this._move(-1), sel === 0).classList.add("prev");
+    btn("mdi:arrow-right", "Move after", () => this._move(1), sel === cards.length - 1).classList.add("next");
+    btn("mdi:content-copy", "Copy", () => this._copy()).classList.add("copy");
+    btn("mdi:content-cut", "Cut", () => this._cut()).classList.add("cut");
+    btn("mdi:delete", "Delete", () => this._delete()).classList.add("delete");
+
+    const { card, options } = this._split(cards[sel]);
+    this._itemForm.data = { width: options.width ?? "", path: options.path ?? "" };
+    this._renderCardEditor(card);
+  }
+
+  _renderCardEditor(card) {
+    const key = `${this._selected}:${this._generation || 0}`;
+    const json = card ? JSON.stringify(card) : "";
+    if (this._cardKey === key && this._cardJson === json) return;
+    if (this._cardKey === key && card && json === this._emittedJson) {
+      this._cardJson = json;
+      return;
+    }
+    this._cardKey = key;
+    this._cardJson = json;
+    this._editorHolder.innerHTML = "";
+    this._cardEditor = null;
+    this._picker = null;
+    if (!card) {
+      const picker = document.createElement("hui-card-picker");
+      picker.hass = this._hass;
+      if (this._lovelace) picker.lovelace = this._lovelace;
+      picker.addEventListener("config-changed", (ev) => this._picked(ev));
+      this._picker = picker;
+      this._editorHolder.appendChild(picker);
+      return;
+    }
+    this._guiMode = true;
+    this._guiAvailable = true;
+    const ed = document.createElement("hui-card-element-editor");
+    ed.hass = this._hass;
+    if (this._lovelace) ed.lovelace = this._lovelace;
+    ed.value = card;
+    ed.addEventListener("config-changed", (ev) => this._cardChanged(ev));
+    ed.addEventListener("GUImode-changed", (ev) => {
+      ev.stopPropagation();
+      const d = ev.detail || {};
+      this._guiMode = d.guiMode !== false;
+      this._guiAvailable = d.guiModeAvailable !== false;
+      this._syncToggle();
+    });
+    this._cardEditor = ed;
+    this._editorHolder.appendChild(ed);
+  }
+
+  _syncToggle() {
+    const t = this._toolbarEl && this._toolbarEl.querySelector(".toggle");
+    if (!t) return;
+    t.disabled = !this._guiAvailable;
+    t.title = this._guiMode ? "Show code editor" : "Show visual editor";
+    t.innerHTML = `<ha-icon icon="${this._guiMode ? "mdi:code-braces" : "mdi:list-box-outline"}"></ha-icon>`;
+  }
+
+  _select(i) {
+    this._selected = i;
+    this._guiMode = true;
+    this._guiAvailable = true;
+    this._generation = (this._generation || 0) + 1;
+    this._cardKey = null;
+    this._renderCards();
+  }
+
+  _setCards(cards, select) {
+    this._generation = (this._generation || 0) + 1;
+    if (select !== undefined) this._selected = select;
+    this._cardKey = null;
+    this._lastItemsJson = JSON.stringify(cards);
+    this._fire({ ...this._config, cards });
+  }
+
+  _cardChanged(ev) {
+    ev.stopPropagation();
+    const d = ev.detail || {};
+    if (!d.config) return;
+    if (d.guiModeAvailable !== undefined && d.guiModeAvailable !== this._guiAvailable) {
+      this._guiAvailable = d.guiModeAvailable;
+      this._syncToggle();
+    }
+    const cards = this._cards().slice();
+    const { options } = this._split(cards[this._selected]);
+    cards[this._selected] = this._join(d.config, options);
+    this._emittedJson = JSON.stringify(d.config);
+    this._lastItemsJson = JSON.stringify(cards);
+    this._fire({ ...this._config, cards });
+  }
+
+  _itemOptionsChanged(ev) {
+    ev.stopPropagation();
+    const value = ev.detail && ev.detail.value;
+    if (!value) return;
+    const cards = this._cards().slice();
+    const { card } = this._split(cards[this._selected]);
+    const options = {};
+    const width = typeof value.width === "string" ? value.width.trim() : value.width;
+    if (width !== "" && width !== undefined && width !== null) options.width = /^\d+(\.\d+)?$/.test(String(width)) ? Number(width) : width;
+    if (value.path) options.path = value.path;
+    cards[this._selected] = this._join(card, options);
+    this._lastItemsJson = JSON.stringify(cards);
+    this._fire({ ...this._config, cards });
+  }
+
+  _picked(ev) {
+    ev.stopPropagation();
+    const config = ev.detail && ev.detail.config;
+    if (!config) return;
+    const cards = this._cards().concat([config]);
+    this._setCards(cards, cards.length - 1);
+  }
+
+  _move(dir) {
+    const cards = this._cards().slice();
+    const from = this._selected;
+    const to = from + dir;
+    if (to < 0 || to >= cards.length) return;
+    [cards[from], cards[to]] = [cards[to], cards[from]];
+    this._setCards(cards, to);
+  }
+
+  _copy() {
+    try {
+      const { card } = this._split(this._cards()[this._selected]);
+      sessionStorage.setItem("dashboardCardClipboard", JSON.stringify(card));
+    } catch (err) {
+      /* the clipboard is optional */
+    }
+  }
+
+  _cut() {
+    this._copy();
+    this._delete();
+  }
+
+  _delete() {
+    const cards = this._cards().slice();
+    cards.splice(this._selected, 1);
+    this._setCards(cards, Math.max(0, this._selected - 1));
   }
 
   _refresh() {
     const data = this._formData();
     this._form.data = data;
     this._form.schema = this._schema(data);
+    const wantCards = this._useCardEditor();
+    if (!this._mode || (wantCards && this._mode !== "cards") || (!wantCards && this._mode !== "fallback")) {
+      if (wantCards) this._buildCards();
+      else this._buildFallback();
+    }
+    if (this._mode === "cards") {
+      this._renderCards();
+      return;
+    }
     const items = this._config.cards || [];
     const json = JSON.stringify(items);
     if (json !== this._lastItemsJson) {
