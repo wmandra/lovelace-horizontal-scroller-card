@@ -268,8 +268,8 @@ def run():
               ed.addEventListener('config-changed', e => events.push(e.detail.config));
               ed.setConfig({type: 'custom:horizontal-scroller-card', cards: [{type: 'a'}], fade: 'both'});
               const form = ed.shadowRoot.querySelector('ha-form');
-              const names = () => form.schema.map(s => s.name);
-              const out = {data: {...form.data}, names1: names()};
+              const names = () => form.schema.flatMap(g => g.schema ? g.schema.map(s => s.name) : [g.name]);
+              const out = {data: {...form.data}, names1: names(), groups: form.schema.map(g => g.title)};
               out.label = form.computeLabel({name: 'gap'});
               out.helper = form.computeHelper({name: 'gap'});
               form.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...form.data, track_url: true}}}));
@@ -285,6 +285,7 @@ def run():
         )
         d = r["data"]
         check("editor shows defaults for unset options", d["gesture"] == "anywhere" and d["gap"] == 8 and d["track_url"] is False and d["fade_width"] == 48 and d["background"] is True, d)
+        check("editor groups the options under Behavior and Appearance", r["groups"] == ["Behavior", "Appearance"], r["groups"])
         check("editor shows saved values over defaults", d["fade"] == "both", d["fade"])
         check("editor hides 'start' until tracking is on", "start" not in r["names1"] and "start" in r["names2"], (r["names1"], r["names2"]))
         check("editor shows fade width only when fading or edge scrolling", "fade_width" in r["names1"] and "fade_width" not in r["names3"] and "fade_width" in r["names4"], (r["names1"], r["names3"], r["names4"]))

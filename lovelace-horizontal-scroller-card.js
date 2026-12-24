@@ -645,9 +645,9 @@ class HorizontalScrollerCardEditor extends HTMLElement {
   }
 
   _schema(data) {
-    const schema = [{ name: "track_url", selector: { boolean: {} } }];
+    const behavior = [{ name: "track_url", selector: { boolean: {} } }];
     if (data.track_url) {
-      schema.push({
+      behavior.push({
         name: "start",
         selector: hscSelect([
           { value: "left", label: "Left" },
@@ -655,32 +655,7 @@ class HorizontalScrollerCardEditor extends HTMLElement {
         ]),
       });
     }
-    schema.push({
-      name: "fade",
-      selector: hscSelect([
-        { value: "none", label: "None" },
-        { value: "left", label: "Left" },
-        { value: "right", label: "Right" },
-        { value: "both", label: "Both sides" },
-      ]),
-    });
-    if (data.fade !== "none" || data.gesture === "edges") {
-      schema.push({
-        name: "fade_width",
-        selector: { number: { min: 0, max: 300, mode: "box", unit_of_measurement: "px" } },
-      });
-    }
-    if (data.fade !== "none") {
-      schema.push({
-        name: "fade_mode",
-        selector: hscSelect([
-          { value: "items", label: "Cards" },
-          { value: "viewport", label: "Row" },
-        ]),
-      });
-      schema.push({ name: "keep_spacers", selector: { boolean: {} } });
-    }
-    schema.push({
+    behavior.push({
       name: "gesture",
       selector: hscSelect([
         { value: "anywhere", label: "Scroll from anywhere" },
@@ -688,20 +663,53 @@ class HorizontalScrollerCardEditor extends HTMLElement {
       ]),
     });
     if (data.gesture === "anywhere") {
-      schema.push({ name: "mouse_drag", selector: { boolean: {} } });
+      behavior.push({ name: "mouse_drag", selector: { boolean: {} } });
     }
-    schema.push({ name: "snap", selector: { boolean: {} } });
-    schema.push({
+    behavior.push({ name: "snap", selector: { boolean: {} } });
+
+    const appearance = [
+      {
+        name: "fade",
+        selector: hscSelect([
+          { value: "none", label: "None" },
+          { value: "left", label: "Left" },
+          { value: "right", label: "Right" },
+          { value: "both", label: "Both sides" },
+        ]),
+      },
+    ];
+    if (data.fade !== "none" || data.gesture === "edges") {
+      appearance.push({
+        name: "fade_width",
+        selector: { number: { min: 0, max: 300, mode: "box", unit_of_measurement: "px" } },
+      });
+    }
+    if (data.fade !== "none") {
+      appearance.push({
+        name: "fade_mode",
+        selector: hscSelect([
+          { value: "items", label: "Cards" },
+          { value: "viewport", label: "Row" },
+        ]),
+      });
+      appearance.push({ name: "keep_spacers", selector: { boolean: {} } });
+    }
+    appearance.push({
       name: "gap",
       selector: { number: { min: 0, max: 100, mode: "box", unit_of_measurement: "px" } },
     });
-    schema.push({
+    appearance.push({
       name: "item_fade",
       selector: { number: { min: 0, max: 60, mode: "box", unit_of_measurement: "px" } },
     });
-    schema.push({ name: "height", selector: { text: {} } });
-    schema.push({ name: "background", selector: { boolean: {} } });
-    return schema;
+    appearance.push({ name: "height", selector: { text: {} } });
+    appearance.push({ name: "background", selector: { boolean: {} } });
+
+    /* Nameless expandable groups write their fields straight into the top-level data. */
+    return [
+      { type: "expandable", title: "Behavior", icon: "mdi:gesture-swipe-horizontal", expanded: true, schema: behavior },
+      { type: "expandable", title: "Appearance", icon: "mdi:palette-outline", expanded: true, schema: appearance },
+    ];
   }
 
   _label = (schema) => HSC_LABELS[schema.name] || schema.name;
