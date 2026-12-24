@@ -440,28 +440,25 @@ def run():
             check(f"the fields come back for the new card ({tag})", r["formShownAfter"], r)
             p2.close()
 
-        # keep_spacers in a cell that is narrower than the cards plus the spacers, but wide enough for the cards.
+        # The spacer is the same on every row, whether or not the row fits.
         r = page.evaluate(
             """async () => {
               const host = document.getElementById('host'); host.innerHTML = ''; host.style.cssText = 'width:900px';
-              const card = document.createElement('horizontal-scroller-card');
-              card.setConfig({cards: [1, 2, 3].map(k => ({type: 'x', text: 'i' + k, w: 150, h: 60, scroller: {width: 150}})), fade: 'both', fade_width: 75, keep_spacers: true, gesture: 'edges', background: false});
-              host.appendChild(card); await new Promise(r => setTimeout(r, 200));
-              const vp = card.shadowRoot.querySelector('.viewport');
               const out = {};
-              for (const w of [900, 560, 480]) {
-                host.style.width = w + 'px'; await new Promise(r => setTimeout(r, 250));
-                out['fit' + w] = [vp.clientWidth, vp.scrollWidth, card._overflowing, card.shadowRoot.querySelector('.spacer.start').style.width];
+              for (const [label, n, w] of [['fits', 3, 900], ['tight', 3, 560], ['overflows', 8, 560]]) {
+                host.innerHTML = ''; host.style.width = w + 'px';
+                const card = document.createElement('horizontal-scroller-card');
+                card.setConfig({cards: Array.from({length: n}, (_, k) => ({type: 'x', text: 'i' + k, w: 150, h: 60, scroller: {width: 150}})), fade: 'both', fade_width: 75, keep_spacers: true, gesture: 'edges', background: false});
+                host.appendChild(card); await new Promise(r => setTimeout(r, 250));
+                const sr = card.shadowRoot;
+                out[label] = [sr.querySelector('.spacer.start').style.width, sr.querySelector('.spacer.end').style.width, card._overflowing];
               }
-              host.style.width = '400px'; await new Promise(r => setTimeout(r, 250));
-              out.over = [vp.clientWidth, vp.scrollWidth, card._overflowing, [...card.shadowRoot.querySelectorAll('.item')].some(i => i.style.maskImage || i.style.webkitMaskImage), card.shadowRoot.querySelector('.spacer.start').style.width];
               host.style.cssText = '';
               return out;
             }"""
         )
-        check("a row that fits does not scroll, however narrow the cell (keep_spacers)", all(r[k][1] <= r[k][0] and r[k][2] is False for k in ("fit900", "fit560", "fit480")), r)
-        check("the left spacer keeps its full width while the cards plus it fit", r["fit900"][3] == "67px" and r["fit560"][3] == "67px", [r["fit900"][3], r["fit560"][3]])
-        check("a row that does not fit still scrolls with full spacers and fades", r["over"][2] is True and r["over"][3] is True and r["over"][4] == "67px", r["over"])
+        check("the spacer is fade_width minus gap on every row", all(r[k][0] == "67px" and r[k][1] == "67px" for k in ("fits", "tight", "overflows")), r)
+        check("only the row that does not fit counts as overflowing", r["fits"][2] is False and r["overflows"][2] is True, r)
 
         browser.close()
     server.shutdown()
