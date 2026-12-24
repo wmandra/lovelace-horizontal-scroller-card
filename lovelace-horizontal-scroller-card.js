@@ -597,7 +597,7 @@ const HSC_HELPERS = {
   start: "Where the row starts. Centered needs 'Follow the current URL'.",
   fade: "Fade out the row at the left edge, the right edge, both or neither. The spacers are added automatically.",
   fade_width: "Width of the fade, and of the touch area when scrolling from the edges.",
-  fade_mode: "Cards fades each card at the edges, which keeps a blurred card background working. Row fades the whole row with one mask, but a card inside cannot blur what is behind the row.",
+  fade_mode: "Cards: each card fades at the edges, so blurred card backgrounds keep working. Row: the whole row fades with one mask, but cards inside cannot blur what is behind the row.",
   item_fade: "Fade the outer edge of every card into the background by this many pixels. 0 is off.",
   keep_spacers: "Keep the spacing at the faded ends even when everything fits, so a short row lines up with a long one.",
   background: "Turn off to remove the card background, border and shadow.",
