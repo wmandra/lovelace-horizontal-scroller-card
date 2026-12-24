@@ -388,6 +388,58 @@ def run():
             check(f"half-width cell stays half width in {name}", all(abs(w - 395) <= 2 for w in widths), widths)
         page.evaluate("document.getElementById('host').style.cssText = ''")
 
+        # 17. Adding a card when Home Assistant has not defined hui-card-picker yet (the real situation).
+        for lazy in (True, False):
+            p2 = browser.new_page(viewport={"width": 700, "height": 500})
+            p2.goto(harness)
+            r = p2.evaluate(
+                """async (lazy) => {
+                  customElements.define('hui-card-element-editor', class extends HTMLElement {
+                    set value(v) { this._v = v; }
+                    toggleMode() {}
+                  });
+                  window.loadCardHelpers = async () => ({
+                    createCardElement: async () => {
+                      const el = document.createElement('div');
+                      el.constructor.getConfigElement = async () => {
+                        if (lazy) customElements.define('hui-card-picker', class extends HTMLElement {
+                          pick(config) { this.dispatchEvent(new CustomEvent('config-changed', {detail: {config}})); }
+                        });
+                      };
+                      return el;
+                    },
+                  });
+                  const ed = document.createElement('horizontal-scroller-card-editor');
+                  document.body.appendChild(ed);
+                  const events = [];
+                  ed.addEventListener('config-changed', e => events.push(e.detail.config));
+                  ed.setConfig({type: 'custom:horizontal-scroller-card', cards: [{type: 'a'}]});
+                  const q = (s) => ed.shadowRoot.querySelector(s);
+                  q('.tab.add').click();
+                  const out = {};
+                  await new Promise(r => setTimeout(r, lazy ? 300 : 3400));
+                  out.formHidden = getComputedStyle(q('.itemform')).display === 'none';
+                  out.picker = !!q('hui-card-picker');
+                  out.typeInput = !!q('.typeinput');
+                  if (lazy) q('hui-card-picker').pick({type: 'c'});
+                  else { q('.typeinput').value = 'custom:entity-control-card'; q('.typeadd').click(); }
+                  await new Promise(r => setTimeout(r, 100));
+                  out.cards = events.length ? events[events.length - 1].cards : null;
+                  out.formShownAfter = getComputedStyle(q('.itemform')).display !== 'none';
+                  return out;
+                }""",
+                lazy,
+            )
+            tag = "late-defined picker" if lazy else "no picker"
+            check(f"adding a card hides the width and path fields ({tag})", r["formHidden"], r)
+            if lazy:
+                check("the picker is loaded on demand and shown", r["picker"], r)
+                check("a card picked from it is added", r["cards"] == [{"type": "a"}, {"type": "c"}], r["cards"])
+            else:
+                check("without a picker the card type can be typed", r["typeInput"] and r["cards"] == [{"type": "a"}, {"type": "custom:entity-control-card"}], r)
+            check(f"the fields come back for the new card ({tag})", r["formShownAfter"], r)
+            p2.close()
+
         browser.close()
     server.shutdown()
 

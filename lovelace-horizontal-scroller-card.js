@@ -754,6 +754,9 @@ class HorizontalScrollerCardEditor extends HTMLElement {
         .iconbtn[disabled] { opacity: 0.35; cursor: default; pointer-events: none; }
         .cardeditor { margin-top: 4px; }
         .itemform { display: block; margin-top: 16px; }
+        [hidden] { display: none !important; }
+        .typeform { margin-top: 8px; }
+        .typeform button { margin-top: 8px; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--primary-color); background: none; color: var(--primary-color); font: inherit; cursor: pointer; }
         .error { color: var(--error-color, #db4437); font-size: 12px; }
       </style>
       <ha-form></ha-form>
@@ -916,12 +919,26 @@ class HorizontalScrollerCardEditor extends HTMLElement {
     this._cardEditor = null;
     this._picker = null;
     if (!card) {
-      const picker = document.createElement("hui-card-picker");
-      picker.hass = this._hass;
-      if (this._lovelace) picker.lovelace = this._lovelace;
-      picker.addEventListener("config-changed", (ev) => this._picked(ev));
-      this._picker = picker;
-      this._editorHolder.appendChild(picker);
+      const holder = this._editorHolder;
+      const make = () => {
+        if (this._cardKey !== key) return;
+        holder.innerHTML = "";
+        const picker = document.createElement("hui-card-picker");
+        picker.hass = this._hass;
+        if (this._lovelace) picker.lovelace = this._lovelace;
+        picker.addEventListener("config-changed", (ev) => this._picked(ev));
+        this._picker = picker;
+        holder.appendChild(picker);
+      };
+      if (customElements.get("hui-card-picker")) make();
+      else {
+        holder.innerHTML = '<div class="help">Loading the card picker...</div>';
+        this._loadPicker().then((ok) => {
+          if (this._cardKey !== key) return;
+          if (ok) make();
+          else this._typeFallback(holder);
+        });
+      }
       return;
     }
     this._guiMode = true;
@@ -940,6 +957,33 @@ class HorizontalScrollerCardEditor extends HTMLElement {
     });
     this._cardEditor = ed;
     this._editorHolder.appendChild(ed);
+  }
+
+  /* Home Assistant only defines hui-card-picker once an editor that uses it has loaded (the stack card
+     editors do), so ask for one of those first. */
+  async _loadPicker() {
+    if (customElements.get("hui-card-picker")) return true;
+    try {
+      const helpers = await window.loadCardHelpers();
+      const stack = await helpers.createCardElement({ type: "vertical-stack", cards: [] });
+      if (stack && stack.constructor && stack.constructor.getConfigElement) await stack.constructor.getConfigElement();
+    } catch (err) {
+      /* fall through to the wait below */
+    }
+    if (customElements.get("hui-card-picker")) return true;
+    await Promise.race([customElements.whenDefined("hui-card-picker"), new Promise((r) => setTimeout(r, 3000))]);
+    return !!customElements.get("hui-card-picker");
+  }
+
+  /* No picker available: add a card by its type, then edit it like any other. */
+  _typeFallback(holder) {
+    holder.innerHTML = '<div class="help">The card picker did not load. Enter the card type, for example <code>entities</code> or <code>custom:entity-control-card</code>.</div><div class="typeform"><input type="text" class="typeinput" placeholder="Card type"><br><button type="button" class="typeadd">Add card</button></div>';
+    const input = holder.querySelector(".typeinput");
+    holder.querySelector(".typeadd").addEventListener("click", () => {
+      const t = input.value.trim();
+      if (!t) return;
+      this._picked({ stopPropagation() {}, detail: { config: { type: t } } });
+    });
   }
 
   _syncToggle() {
