@@ -191,7 +191,7 @@ class HorizontalScrollerCard extends HTMLElement {
     const root = this.shadowRoot;
     root.innerHTML = `
       <style>
-        :host { display: block; }
+        :host { display: block; min-width: 0; max-width: 100%; contain: inline-size; }
         ha-card { display: block; height: 100%; overflow: hidden; }
         ha-card.plain {
           background: none;

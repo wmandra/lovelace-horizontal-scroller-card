@@ -366,6 +366,28 @@ def run():
         check("copy uses the dashboard clipboard", r["clip"] == '{"type":"c"}', r["clip"])
         check("a card can be deleted", r["afterDelete"] == ["b", "a"], r["afterDelete"])
 
+        # Width: a scroller in a half-width cell must not grow to its content's width.
+        for name, css, child in [
+            ("plain 1fr columns", "display:grid;grid-template-columns:1fr 1fr;gap:10px", ""),
+            ("a flex row", "display:flex;gap:10px", "flex:1 1 0"),
+        ]:
+            widths = page.evaluate(
+                """async ([css, child]) => {
+                  const host = document.getElementById('host'); host.innerHTML = ''; host.style.cssText = 'width:800px;margin:0;' + css;
+                  for (let i = 0; i < 2; i++) {
+                    const wrap = document.createElement('div'); if (child) wrap.style.cssText = child;
+                    const card = document.createElement('horizontal-scroller-card');
+                    card.setConfig({ cards: Array.from({length: 10}, (_, k) => ({ type: 'x', text: 'i' + k, w: 120, h: 60 })) });
+                    wrap.appendChild(card); host.appendChild(wrap);
+                  }
+                  await new Promise(r => setTimeout(r, 200));
+                  return [...host.children].map(c => Math.round(c.getBoundingClientRect().width));
+                }""",
+                [css, child],
+            )
+            check(f"half-width cell stays half width in {name}", all(abs(w - 395) <= 2 for w in widths), widths)
+        page.evaluate("document.getElementById('host').style.cssText = ''")
+
         browser.close()
     server.shutdown()
 
