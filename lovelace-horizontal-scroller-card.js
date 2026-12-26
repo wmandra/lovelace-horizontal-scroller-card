@@ -27,7 +27,7 @@ const HSC_ENUMS = {
   start: ["left", "center"],
   fade: ["none", "left", "right", "both"],
   fade_mode: ["items", "viewport"],
-  gesture: ["anywhere", "edges"],
+  gesture: ["anywhere", "edges", "left", "right"],
 };
 
 const HSC_DRAG_THRESHOLD = 10;
@@ -322,7 +322,7 @@ class HorizontalScrollerCard extends HTMLElement {
         }
         .edge.left { left: 0; }
         .edge.right { right: 0; }
-        .wrap.edges.over .edge { display: block; }
+        .wrap.edges.over.g-left .edge.left, .wrap.edges.over.g-right .edge.right { display: block; }
       </style>
       <style id="user"></style>
       <ha-card>
@@ -341,7 +341,9 @@ class HorizontalScrollerCard extends HTMLElement {
     this._edgeR = root.querySelector(".edge.right");
 
     this._card.classList.toggle("plain", !c.background);
-    this._wrap.classList.toggle("edges", c.gesture === "edges");
+    this._wrap.classList.toggle("edges", c.gesture !== "anywhere");
+    this._wrap.classList.toggle("g-left", c.gesture === "edges" || c.gesture === "left");
+    this._wrap.classList.toggle("g-right", c.gesture === "edges" || c.gesture === "right");
     this._wrap.classList.toggle("snap", c.snap);
     this._wrap.classList.toggle("center", c.start === "center");
     this._wrap.style.setProperty("--hsc-gap", `${c.gap}px`);
@@ -689,7 +691,7 @@ const HSC_HELPERS = {
   keep_spacers: "Keep the spacing at the faded ends even when everything fits, so a short row lines up with a long one.",
   background: "Turn off to remove the card background, border and shadow.",
   height: "'auto' fits the tallest item, or enter pixels or any CSS length.",
-  gesture: "Scroll from anywhere in the row, or only by dragging or tapping the faded ends.",
+  gesture: "Scroll from anywhere in the row, or only by dragging or tapping the faded ends (both, or just the left or right one).",
   mouse_drag: "Let a mouse drag scroll the row (touch always scrolls natively).",
   snap: "Settle on a card after a scroll.",
   gap: "Space between cards.",
@@ -760,7 +762,9 @@ class HorizontalScrollerCardEditor extends HTMLElement {
       name: "gesture",
       selector: hscSelect([
         { value: "anywhere", label: "Scroll from anywhere" },
-        { value: "edges", label: "Scroll from the faded ends only" },
+        { value: "edges", label: "Scroll from both faded ends only" },
+        { value: "left", label: "Scroll from the left end only" },
+        { value: "right", label: "Scroll from the right end only" },
       ]),
     });
     if (data.gesture === "anywhere") {
@@ -779,7 +783,7 @@ class HorizontalScrollerCardEditor extends HTMLElement {
         ]),
       },
     ];
-    if (data.fade !== "none" || data.gesture === "edges") {
+    if (data.fade !== "none" || data.gesture !== "anywhere") {
       appearance.push({
         name: "fade_width",
         selector: { number: { min: 0, max: 300, mode: "box", unit_of_measurement: "px" } },

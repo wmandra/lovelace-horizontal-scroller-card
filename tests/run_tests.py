@@ -196,6 +196,19 @@ def run():
         page.mouse.up()
         sl2 = js(page, f"{sr}.querySelector('.viewport').scrollLeft")
         check("dragging an edge scrolls the row", sl2 > sl, f"{sl} -> {sl2}")
+        # left / right: one end only.
+        for g, shown, hidden in [("left", "left", "right"), ("right", "right", "left")]:
+            make(page, {**base, "cards": js(page, "items(10)"), "fade": "both", "gesture": g, "fade_width": 48})
+            disp = lambda side: js(page, f"getComputedStyle({sr}.querySelector('.edge.{side}')).display")
+            check(f"gesture {g}: only the {shown} end is a touch area", disp(shown) == "block" and disp(hidden) == "none", (disp("left"), disp("right")))
+            ov = js(page, f"getComputedStyle({sr}.querySelector('.viewport')).overflowX")
+            check(f"gesture {g}: native scrolling is off", ov == "hidden", ov)
+        make(page, {**base, "cards": js(page, "items(10)"), "fade": "both", "gesture": "right", "fade_width": 48})
+        box_r = js(page, f"(() => {{ const r = {sr}.querySelector('.edge.right').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }})()")
+        page.mouse.click(box_r[0] + box_r[2] / 2, box_r[1] + box_r[3] / 2)
+        page.wait_for_timeout(700)
+        check("gesture right: tapping the right end scrolls", js(page, f"{sr}.querySelector('.viewport').scrollLeft") > 200)
+        make(page, {**base, "cards": js(page, "items(10)"), "fade": "both", "gesture": "edges", "fade_width": 48})
         # Middle drag does not scroll in edges mode.
         vbox = js(page, f"(() => {{ const r = {sr}.querySelector('.viewport').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }})()")
         before = js(page, f"{sr}.querySelector('.viewport').scrollLeft")
