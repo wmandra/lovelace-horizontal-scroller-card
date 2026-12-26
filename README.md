@@ -44,7 +44,7 @@ cards:
 | `fade` | `none` | `none`, `left`, `right` or `both`. The row fades out at those edges. |
 | `fade_width` | `48` | Width of the fade in pixels. Also the width of the touch area when `gesture` is `edges`, `left` or `right`. |
 | `fade_mode` | `items` | How the edge fade is drawn. `items` masks each card at the edges, so a card with a blurred background (`backdrop-filter`) still blurs what is behind the row. `viewport` masks the whole row with one gradient, which is simpler but makes every card inside lose its backdrop blur. |
-| `keep_spacers` | `false` | Keep the spacing at the faded ends when everything fits and nothing scrolls, so a short row lines up with a long one. |
+| `keep_spacers` | `false` | Keep the spacing at the faded ends (and at the ends that are a touch area, see `gesture`) when everything fits and nothing scrolls, so a short row lines up with a long one. |
 | `gesture` | `anywhere` | `anywhere` is plain native scrolling. `edges` only scrolls by dragging or tapping the ends (a tap scrolls about one page). `left` or `right` does the same from one end only; the other end is plain content. |
 | `mouse_drag` | `true` | With `anywhere`: let a mouse drag scroll the row (touch always scrolls natively). A drag needs about 10 pixels of movement and does not trigger a click. |
 | `snap` | `false` | Settle on a card after a scroll. |
@@ -55,7 +55,7 @@ cards:
 | `item_style` | | CSS declarations applied to the wrapper around every card, for example `padding: 4px;`. |
 | `active_item_style` | | CSS declarations applied to the wrapper around the active card. |
 
-The fade and spacers switch off by themselves when everything fits and nothing scrolls.
+The fade and spacers switch off by themselves when everything fits and nothing scrolls. An end gets a spacer when it fades or when it is a touch area (`gesture: edges`, `left` or `right`), so `fade: none` with `gesture: edges` and `fade_width: 24` keeps the first card clear of the touch area.
 
 ### Conditions
 

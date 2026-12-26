@@ -209,6 +209,17 @@ def run():
         page.wait_for_timeout(700)
         check("gesture right: tapping the right end scrolls", js(page, f"{sr}.querySelector('.viewport').scrollLeft") > 200)
         make(page, {**base, "cards": js(page, "items(10)"), "fade": "both", "gesture": "edges", "fade_width": 48})
+        # Touch areas get spacers even without a fade.
+        for g, sd, ed in [("edges", "block", "block"), ("left", "block", "none"), ("right", "none", "block"), ("anywhere", "none", "none")]:
+            make(page, {**base, "cards": js(page, "items(10)"), "fade": "none", "gesture": g, "fade_width": 24})
+            got = js(page, f"[{sr}.querySelector('.spacer.start').style.display, {sr}.querySelector('.spacer.end').style.display]")
+            check(f"fade none, gesture {g}: spacers {sd}/{ed}", got == [sd, ed], got)
+        make(page, {**base, "cards": js(page, "items(10)"), "fade": "none", "gesture": "edges", "fade_width": 24, "gap": 8})
+        sw2 = js(page, f"{sr}.querySelector('.spacer.start').style.width")
+        check("the spacer is fade_width minus the gap", sw2 == "16px", sw2)
+        make(page, {**base, "cards": js(page, "items(10)"), "fade": "none", "gesture": "edges", "fade_width": 24, "fade_mode": "viewport"})
+        check("no fade means no mask", js(page, f"{sr}.querySelector('.viewport').style.maskImage") in ("none", ""))
+        make(page, {**base, "cards": js(page, "items(10)"), "fade": "both", "gesture": "edges", "fade_width": 48})
         # Middle drag does not scroll in edges mode.
         vbox = js(page, f"(() => {{ const r = {sr}.querySelector('.viewport').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }})()")
         before = js(page, f"{sr}.querySelector('.viewport').scrollLeft")

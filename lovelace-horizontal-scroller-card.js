@@ -424,8 +424,11 @@ class HorizontalScrollerCard extends HTMLElement {
     const first = this._itemEls[0];
     const last = this._itemEls[this._itemEls.length - 1];
     const content = last.offsetLeft + last.offsetWidth - first.offsetLeft;
-    const left = c.fade === "left" || c.fade === "both";
-    const right = c.fade === "right" || c.fade === "both";
+    const fadeL = c.fade === "left" || c.fade === "both";
+    const fadeR = c.fade === "right" || c.fade === "both";
+    /* An end has a spacer when it fades or is a touch area, so the first card never sits under the touch area. */
+    const left = fadeL || c.gesture === "edges" || c.gesture === "left";
+    const right = fadeR || c.gesture === "edges" || c.gesture === "right";
     /* The spacer is always fade_width minus the gap, on every row: the same inset everywhere. */
     const spacerPx = Math.max(0, c.fade_width - c.gap);
     /* The row overflows when the cards, plus the left spacer that is kept in front of them, do not fit the
@@ -442,11 +445,11 @@ class HorizontalScrollerCard extends HTMLElement {
     this._spacerE.style.width = `${spacerPx}px`;
 
     let mask = "none";
-    if (c.fade_mode === "viewport" && over && (left || right)) {
+    if (c.fade_mode === "viewport" && over && (fadeL || fadeR)) {
       const w = c.fade_width;
       const stops = [
-        left ? `transparent 0, #000 ${w}px` : "#000 0",
-        right ? `#000 calc(100% - ${w}px), transparent 100%` : "#000 100%",
+        fadeL ? `transparent 0, #000 ${w}px` : "#000 0",
+        fadeR ? `#000 calc(100% - ${w}px), transparent 100%` : "#000 100%",
       ];
       mask = `linear-gradient(to right, ${stops.join(", ")})`;
     }
@@ -684,11 +687,11 @@ const HSC_LABELS = {
 const HSC_HELPERS = {
   track_url: "Match each card's scroller path to the page address and mark the matching card as active.",
   start: "Where the row starts. Centered needs 'Follow the current URL'.",
-  fade: "Fade out the row at the left edge, the right edge, both or neither. The spacers are added automatically.",
+  fade: "Fade out the row at the left edge, the right edge, both or neither. The spacers are added automatically, and also at an end that is a touch area (see the gesture option).",
   fade_width: "Width of the fade, and of the touch area when scrolling from the edges.",
   fade_mode: "Cards: each card fades at the edges, so blurred card backgrounds keep working. Row: the whole row fades with one mask, but cards inside cannot blur what is behind the row.",
   item_fade: "Fade the outer edge of every card into the background by this many pixels. 0 is off.",
-  keep_spacers: "Keep the spacing at the faded ends even when everything fits, so a short row lines up with a long one.",
+  keep_spacers: "Keep the spacing at the faded or touch ends even when everything fits, so a short row lines up with a long one.",
   background: "Turn off to remove the card background, border and shadow.",
   height: "'auto' fits the tallest item, or enter pixels or any CSS length.",
   gesture: "Scroll from anywhere in the row, or only by dragging or tapping the faded ends (both, or just the left or right one).",
@@ -797,6 +800,8 @@ class HorizontalScrollerCardEditor extends HTMLElement {
           { value: "viewport", label: "Row" },
         ]),
       });
+    }
+    if (data.fade !== "none" || data.gesture !== "anywhere") {
       appearance.push({ name: "keep_spacers", selector: { boolean: {} } });
     }
     appearance.push({
