@@ -89,6 +89,70 @@ def run():
             check("rejects: " + why, err != "", err)
         page.set_viewport_size({"width": 700, "height": 500})
 
+        # 0b. visibility: a card whose condition does not hold is not in the row.
+        page.set_viewport_size({"width": 700, "height": 500})
+        texts = lambda: js(page, f"[...{sr}.querySelectorAll('.item:not(.gone) .stub')].map(e => e.dataset.text)")
+        vis_cards = [
+            {"type": "stub", "text": "a", "w": 100},
+            {"type": "stub", "text": "phone", "w": 100, "visibility": [{"condition": "screen", "max_width": 500}]},
+            {"type": "stub", "text": "b", "w": 100, "scroller": {"path": "/b"}},
+        ]
+        make(page, {**base, "cards": vis_cards}, 600)
+        check("a card for phones is not in the row on a wide screen", texts() == ["a", "b"], texts())
+        check("and it is not even created", js(page, f"{sr}.querySelectorAll('.stub').length") == 2)
+        page.set_viewport_size({"width": 450, "height": 500})
+        page.wait_for_timeout(250)
+        check("on a phone it appears, in its place", texts() == ["a", "phone", "b"], texts())
+        page.set_viewport_size({"width": 700, "height": 500})
+        page.wait_for_timeout(250)
+        check("and goes again when the screen is wide", texts() == ["a", "b"], texts())
+        check("a card that went is removed, not just hidden", js(page, f"{sr}.querySelectorAll('.stub').length") == 2)
+        gap = js(page, f"(() => {{ const e = [...{sr}.querySelectorAll('.item:not(.gone)')]; return e[1].getBoundingClientRect().left - e[0].getBoundingClientRect().right; }})()")
+        check("a hidden card leaves no gap", abs(gap - 8) < 1, gap)
+
+        # state conditions follow the entity
+        state_cards = [
+            {"type": "stub", "text": "always"},
+            {"type": "stub", "text": "dnd", "visibility": [{"condition": "state", "entity": "input_boolean.x", "state": "on"}]},
+            {"type": "stub", "text": "num", "visibility": [{"condition": "numeric_state", "entity": "sensor.n", "above": 5}]},
+            {"type": "stub", "text": "or", "visibility": [{"condition": "or", "conditions": [{"condition": "state", "entity": "input_boolean.x", "state": "on"}, {"condition": "screen", "max_width": 100}]}]},
+            {"type": "stub", "text": "not", "visibility": [{"condition": "not", "conditions": {"condition": "state", "entity": "input_boolean.x", "state": "on"}}]},
+        ]
+        make(page, {**base, "cards": state_cards}, 600)
+        set_hass = lambda x, n: js(page, f"document.querySelector('horizontal-scroller-card').hass = {{ states: {{ 'input_boolean.x': {{ state: '{x}' }}, 'sensor.n': {{ state: '{n}' }} }} }}")
+        set_hass("off", 1)
+        page.wait_for_timeout(150)
+        check("state, numeric_state, or and not conditions (off)", texts() == ["always", "not"], texts())
+        set_hass("on", 9)
+        page.wait_for_timeout(150)
+        check("they follow the state (on)", texts() == ["always", "dnd", "num", "or"], texts())
+        set_hass("off", 1)
+        page.wait_for_timeout(150)
+        check("and back again", texts() == ["always", "not"], texts())
+
+        # a hidden card is not counted for track_url
+        page.evaluate("history.replaceState({}, '', '/b')")
+        make(page, {**base, "cards": [
+            {"type": "stub", "text": "a", "scroller": {"path": "/a"}},
+            {"type": "stub", "text": "b-hidden", "scroller": {"path": "/b"}, "visibility": [{"condition": "screen", "max_width": 100}]},
+            {"type": "stub", "text": "c", "scroller": {"path": "/c"}},
+        ], "track_url": True}, 600)
+        act = js(page, f"[...{sr}.querySelectorAll('.item')].map(e => e.classList.contains('active'))")
+        check("a hidden card is never the active one", act == [False, False, False], act)
+        page.evaluate("history.replaceState({}, '', '/')")
+
+        # nothing visible is not an error
+        make(page, {**base, "cards": [{"type": "stub", "text": "x", "visibility": [{"condition": "screen", "max_width": 100}]}]}, 600)
+        check("a row with no visible card draws nothing and does not fail", texts() == [], texts())
+
+        for bad, why in [
+            ({"condition": "weather"}, "an unknown condition"),
+            ({"condition": "screen"}, "a screen condition without a width"),
+            ({"condition": "state", "state": "on"}, "a state condition without an entity"),
+        ]:
+            e = page.evaluate("(c) => { try { document.createElement('horizontal-scroller-card').setConfig(c); return ''; } catch (e) { return e.message; } }", {**base, "cards": [{"type": "stub", "visibility": [bad]}]})
+            check("rejects: " + why, e != "", e)
+
         # 1. Overflowing row with fade on both sides: mask and spacers present.
         make(page, {**base, "cards": js(page, "items(10)"), "fade": "both", "fade_width": 40, "gap": 8, "fade_mode": "viewport"})
         mask = js(page, f"{sr}.querySelector('.viewport').style.maskImage")

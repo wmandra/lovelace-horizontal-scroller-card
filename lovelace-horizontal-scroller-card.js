@@ -50,6 +50,67 @@ function hscCssLength(value) {
   return null;
 }
 
+/* Visibility conditions on a card: state, numeric_state, screen, and/or/not, or a list (all must hold). */
+const HSC_CONDITIONS = ["state", "numeric_state", "screen", "and", "or", "not"];
+
+function hscCheckCondition(cond, where) {
+  if (cond === undefined || cond === null) return;
+  if (Array.isArray(cond)) return cond.forEach((c) => hscCheckCondition(c, where));
+  if (!cond || typeof cond !== "object" || !HSC_CONDITIONS.includes(cond.condition)) {
+    throw new Error(`${where}: 'visibility' conditions are ${HSC_CONDITIONS.join(", ")}`);
+  }
+  if (cond.condition === "screen" && cond.media_query === undefined && cond.min_width === undefined && cond.max_width === undefined) {
+    throw new Error(`${where}: a 'screen' condition needs 'min_width', 'max_width' or 'media_query'`);
+  }
+  if ((cond.condition === "state" || cond.condition === "numeric_state") && typeof cond.entity !== "string") {
+    throw new Error(`${where}: a '${cond.condition}' condition needs an 'entity'`);
+  }
+  if (["and", "or", "not"].includes(cond.condition)) {
+    const inner = cond.conditions === undefined ? [] : Array.isArray(cond.conditions) ? cond.conditions : [cond.conditions];
+    inner.forEach((c) => hscCheckCondition(c, where));
+  }
+}
+
+function hscCondition(cond, hass) {
+  if (cond === undefined || cond === null) return true;
+  if (Array.isArray(cond)) return cond.every((c) => hscCondition(c, hass));
+  const list = (v) => (Array.isArray(v) ? v : [v]);
+  const entityState = () => {
+    const st = hass && hass.states && hass.states[cond.entity];
+    return st ? st.state : "unavailable";
+  };
+  switch (cond.condition) {
+    case "state": {
+      const now = entityState();
+      if (cond.state !== undefined && !list(cond.state).map(String).includes(now)) return false;
+      if (cond.state_not !== undefined && list(cond.state_not).map(String).includes(now)) return false;
+      return true;
+    }
+    case "numeric_state": {
+      const n = Number(entityState());
+      if (Number.isNaN(n)) return false;
+      if (cond.above !== undefined && !(n > Number(cond.above))) return false;
+      if (cond.below !== undefined && !(n < Number(cond.below))) return false;
+      return true;
+    }
+    case "screen": {
+      const parts = [];
+      if (cond.media_query) parts.push(cond.media_query);
+      if (cond.min_width !== undefined) parts.push(`(min-width: ${cond.min_width}px)`);
+      if (cond.max_width !== undefined) parts.push(`(max-width: ${cond.max_width}px)`);
+      return parts.length ? window.matchMedia(parts.join(" and ")).matches : true;
+    }
+    case "and":
+      return list(cond.conditions || []).every((c) => hscCondition(c, hass));
+    case "or":
+      return list(cond.conditions || []).some((c) => hscCondition(c, hass));
+    case "not":
+      return !hscCondition(cond.conditions, hass);
+    default:
+      return true;
+  }
+}
+
 const HSC_OVERRIDABLE = [...Object.keys(HSC_DEFAULTS), "item_style", "active_item_style"];
 
 /* `conditions`: a list of { condition: screen, min_width / max_width / media_query, options: {...} }. */
@@ -110,9 +171,11 @@ function hscNormalizeConfig(config) {
       throw new Error(`Card ${index + 1} needs a 'type'`);
     }
     /* 'scroller' holds this card's options for the row; it is not passed to the card. */
-    const { scroller, ...card } = entry;
+    /* 'visibility' is handled here too: Home Assistant does not apply it to cards a custom card builds. */
+    const { scroller, visibility, ...card } = entry;
+    hscCheckCondition(visibility, `Card ${index + 1}`);
     const options = scroller && typeof scroller === "object" ? scroller : {};
-    return { card, path: options.path, width: options.width };
+    return { card, path: options.path, width: options.width, visibility };
   });
 
   const merged = { ...HSC_DEFAULTS };
@@ -162,6 +225,7 @@ class HorizontalScrollerCard extends HTMLElement {
     this._resizeObserver = null;
     this._connected = false;
     this._onLocation = () => this._updateActive(true);
+    this._onWindowResize = () => this._applyVisibility();
   }
 
   static getConfigElement() {
@@ -225,6 +289,44 @@ class HorizontalScrollerCard extends HTMLElement {
     for (const el of this._cardEls) {
       if (el) el.hass = hass;
     }
+    this._applyVisibility();
+  }
+
+  /* Cards with a `visibility` that does not hold are taken out of the row (and are not even created). Run when
+     the state or the window size changes. */
+  _applyVisibility() {
+    if (!this._config || !this._itemEls.length) return;
+    let changed = false;
+    this._config.items.forEach((item, index) => {
+      if (this._syncItem(index)) changed = true;
+    });
+    if (changed) {
+      this._updateActive(false);
+      this._measure();
+    }
+  }
+
+  _syncItem(index) {
+    const item = this._config.items[index];
+    const el = this._itemEls[index];
+    const show = hscCondition(item.visibility, this._hass);
+    const was = !el.classList.contains("gone");
+    el.classList.toggle("gone", !show);
+    if (show && !this._cardEls[index] && !el._making) {
+      el._making = true;
+      this._createCard(item.card).then((card) => {
+        el._making = false;
+        if (this._itemEls[index] !== el || el.classList.contains("gone")) return;
+        if (this._hass) card.hass = this._hass;
+        this._cardEls[index] = card;
+        el.appendChild(card);
+        this._measure();
+      });
+    } else if (!show && this._cardEls[index]) {
+      this._cardEls[index].remove();
+      this._cardEls[index] = null;
+    }
+    return show !== was;
   }
 
   get hass() {
@@ -252,6 +354,7 @@ class HorizontalScrollerCard extends HTMLElement {
     if (this._raw) this._mediaChanged();
     window.addEventListener("location-changed", this._onLocation);
     window.addEventListener("popstate", this._onLocation);
+    window.addEventListener("resize", this._onWindowResize);
     if (this._config) {
       this._observe();
       this._updateActive(false);
@@ -263,6 +366,7 @@ class HorizontalScrollerCard extends HTMLElement {
     this._unwatchMedia();
     window.removeEventListener("location-changed", this._onLocation);
     window.removeEventListener("popstate", this._onLocation);
+    window.removeEventListener("resize", this._onWindowResize);
     if (this._resizeObserver) {
       this._resizeObserver.disconnect();
       this._resizeObserver = null;
@@ -306,6 +410,7 @@ class HorizontalScrollerCard extends HTMLElement {
           gap: var(--hsc-gap, 8px);
         }
         .item { flex: 0 0 auto; display: flex; min-width: 0; }
+        .item.gone { display: none; }
         .wrap.snap .item { scroll-snap-align: start; }
         .wrap.snap.center .item { scroll-snap-align: center; }
         .item > * { flex: 1 1 auto; min-width: 0; }
@@ -383,15 +488,9 @@ class HorizontalScrollerCard extends HTMLElement {
       this._track.appendChild(el);
       this._itemEls.push(el);
       this._cardEls.push(null);
-      this._createCard(item.card).then((card) => {
-        if (this._itemEls[index] !== el) return;
-        if (this._hass) card.hass = this._hass;
-        this._cardEls[index] = card;
-        el.appendChild(card);
-        this._measure();
-      });
     });
     this._track.appendChild(this._spacerE);
+    this._config.items.forEach((item, index) => this._syncItem(index));
 
     this._bindInteraction();
     this._updateActive(false);
@@ -421,8 +520,16 @@ class HorizontalScrollerCard extends HTMLElement {
     const vp = this._viewport;
     if (!vp || !this._itemEls.length || !this._config) return;
     const c = this._config;
-    const first = this._itemEls[0];
-    const last = this._itemEls[this._itemEls.length - 1];
+    const shown = this._itemEls.filter((e) => !e.classList.contains("gone"));
+    if (!shown.length) {
+      this._overflowing = false;
+      this._wrap.classList.remove("over");
+      this._spacerS.style.display = "none";
+      this._spacerE.style.display = "none";
+      return;
+    }
+    const first = shown[0];
+    const last = shown[shown.length - 1];
     const content = last.offsetLeft + last.offsetWidth - first.offsetLeft;
     const fadeL = c.fade === "left" || c.fade === "both";
     const fadeR = c.fade === "right" || c.fade === "both";
@@ -485,6 +592,7 @@ class HorizontalScrollerCard extends HTMLElement {
     const edge = c.item_fade > 0 ? `${c.item_fade}px` : null;
     const grad = (dir) => `linear-gradient(to ${dir}, transparent, #000 ${edge}, #000 calc(100% - ${edge}), transparent)`;
     this._itemEls.forEach((el, i) => {
+      if (el.classList.contains("gone")) return;
       const x = rects[i];
       const images = [];
       if (active && left && x < f) images.push(`linear-gradient(to right, transparent ${(-x).toFixed(1)}px, #000 ${(f - x).toFixed(1)}px)`);
@@ -526,6 +634,7 @@ class HorizontalScrollerCard extends HTMLElement {
       const current = this._currentPath();
       let best = 0;
       c.items.forEach((item, i) => {
+        if (this._itemEls[i].classList.contains("gone")) return;
         const score = this._matches(item.path, current);
         if (score > best) {
           best = score;

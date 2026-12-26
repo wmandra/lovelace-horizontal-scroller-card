@@ -57,6 +57,26 @@ cards:
 
 The fade and spacers switch off by themselves when everything fits and nothing scrolls. An end gets a spacer when it fades or when it is a touch area (`gesture: edges`, `left` or `right`), so `fade: none` with `gesture: edges` and `fade_width: 24` keeps the first card clear of the touch area.
 
+### Cards that only show sometimes
+
+A card in `cards` can have a `visibility` list, in the format Home Assistant uses on its own cards. Home Assistant does not apply it to cards a custom card builds, so the scroller does:
+
+```yaml
+cards:
+  - type: custom:entity-control-card
+    entity: media_player.tv
+    name: TV remote
+    visibility:
+      - condition: screen
+        max_width: 767
+```
+
+- **Conditions:** `screen` (`min_width`, `max_width` or `media_query`), `state` (`state`, `state_not`), `numeric_state` (`above`, `below`), and `and` / `or` / `not`. A list means all of them must hold.
+- **A hidden card** is taken out of the row completely: no gap, and the fades, spacers, the overflow check and the centering work as if it were not there. It is not even created while it is hidden, and it is removed again when it hides.
+- **Live:** it follows the screen size and the entity state, so rotating a phone adds or removes the card.
+- **`track_url`:** a hidden card is never the active one.
+- **Editor:** the visual editor keeps `visibility`; edit it in YAML.
+
 ### Conditions
 
 `conditions` changes options while a screen condition holds, for example no fades and no spacers on a phone:
