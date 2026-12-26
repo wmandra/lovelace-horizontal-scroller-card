@@ -57,6 +57,28 @@ cards:
 
 The fade and spacers switch off by themselves when everything fits and nothing scrolls.
 
+### Conditions
+
+`conditions` changes options while a screen condition holds, for example no fades and no spacers on a phone:
+
+```yaml
+type: custom:horizontal-scroller-card
+fade: both
+fade_width: 100
+keep_spacers: true
+conditions:
+  - condition: screen
+    max_width: 767
+    options:
+      keep_spacers: false
+      fade: none
+```
+
+- **Condition:** `condition: screen` with `min_width`, `max_width` (pixels or a CSS length) and/or `media_query`, as in Home Assistant's own visibility conditions. It follows the window live (resizing, rotating).
+- **Options:** any option from the table above, plus `item_style` and `active_item_style`; not `cards`. A mistake (unknown option, bad value) is reported when the card loads.
+- **Several conditions:** every one that holds is applied in order, later ones win. `null` brings an option back to its default.
+- When the settings change the row is rebuilt, so it starts at its first or active card again. The visual editor leaves `conditions` alone; edit it in YAML.
+
 ### Options for one card
 
 Add a `scroller:` key to a card to set options for the row. The key is removed before the card is created, so the card never sees it.

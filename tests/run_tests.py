@@ -53,6 +53,42 @@ def run():
         sr = "document.querySelector('horizontal-scroller-card').shadowRoot"
         base = {"type": "custom:horizontal-scroller-card"}
 
+        # 0. conditions: options that apply while a screen condition holds.
+        page.set_viewport_size({"width": 700, "height": 500})
+        cond_cfg = {**base, "cards": js(page, "items(10)"), "fade": "both", "fade_width": 40, "fade_mode": "viewport",
+                    "conditions": [{"condition": "screen", "max_width": 500, "options": {"fade": "none"}}]}
+        mask = lambda: js(page, f"{sr}.querySelector('.viewport').style.maskImage")
+        make(page, cond_cfg)
+        check("a condition that does not hold changes nothing", "linear-gradient" in mask(), mask())
+        page.set_viewport_size({"width": 450, "height": 500})
+        page.wait_for_timeout(200)
+        check("when it starts to hold its options apply", "linear-gradient" not in mask(), mask())
+        page.set_viewport_size({"width": 700, "height": 500})
+        page.wait_for_timeout(200)
+        check("and when it stops the base options return", "linear-gradient" in mask(), mask())
+        page.set_viewport_size({"width": 450, "height": 500})
+        make(page, cond_cfg)
+        check("a condition that holds at the start applies at once", "linear-gradient" not in mask(), mask())
+        make(page, {**cond_cfg, "conditions": [{"condition": "screen", "max_width": 500, "options": {"fade": "none"}}, {"condition": "screen", "max_width": 500, "options": {"fade": "left"}}]})
+        check("a later condition wins", "linear-gradient" in mask(), mask())
+        make(page, {**cond_cfg, "conditions": [{"condition": "screen", "max_width": 500, "options": {"fade": None}}]})
+        check("null brings the default back", "linear-gradient" not in mask(), mask())
+        make(page, {**cond_cfg, "conditions": [{"condition": "screen", "min_width": 600, "options": {"fade": "none"}}]})
+        check("min_width does not hold on a narrow screen", "linear-gradient" in mask(), mask())
+        make(page, {**cond_cfg, "conditions": [{"condition": "screen", "media_query": "(max-width: 500px)", "options": {"fade": "none"}}]})
+        check("media_query works", "linear-gradient" not in mask(), mask())
+        for bad, why in [
+            ({"conditions": "no"}, "conditions must be a list"),
+            ({"conditions": [{"condition": "state", "options": {"fade": "none"}}]}, "only screen conditions"),
+            ({"conditions": [{"condition": "screen", "options": {"fade": "none"}}]}, "a width or media query is needed"),
+            ({"conditions": [{"condition": "screen", "max_width": 500}]}, "options are needed"),
+            ({"conditions": [{"condition": "screen", "max_width": 500, "options": {"cards": []}}]}, "cards cannot be set"),
+            ({"conditions": [{"condition": "screen", "max_width": 500, "options": {"fade": "sideways"}}]}, "a bad value is found now"),
+        ]:
+            err = page.evaluate("(c) => { try { document.createElement('horizontal-scroller-card').setConfig(c); return ''; } catch (e) { return e.message; } }", {**base, "cards": [{"type": "stub"}], **bad})
+            check("rejects: " + why, err != "", err)
+        page.set_viewport_size({"width": 700, "height": 500})
+
         # 1. Overflowing row with fade on both sides: mask and spacers present.
         make(page, {**base, "cards": js(page, "items(10)"), "fade": "both", "fade_width": 40, "gap": 8, "fade_mode": "viewport"})
         mask = js(page, f"{sr}.querySelector('.viewport').style.maskImage")

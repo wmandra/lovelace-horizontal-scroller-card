@@ -50,6 +50,53 @@ function hscCssLength(value) {
   return null;
 }
 
+const HSC_OVERRIDABLE = [...Object.keys(HSC_DEFAULTS), "item_style", "active_item_style"];
+
+/* `conditions`: a list of { condition: screen, min_width / max_width / media_query, options: {...} }. */
+function hscParseConditions(config) {
+  const raw = config.conditions;
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw new Error("'conditions' must be a list");
+  return raw.map((entry, index) => {
+    const where = `Condition ${index + 1}`;
+    if (!entry || typeof entry !== "object" || entry.condition !== "screen") {
+      throw new Error(`${where} needs 'condition: screen'`);
+    }
+    const parts = [];
+    for (const key of ["min_width", "max_width"]) {
+      if (entry[key] === undefined || entry[key] === null) continue;
+      const len = hscCssLength(entry[key]);
+      if (len === null) throw new Error(`${where}: '${key}' must be a number of pixels or a CSS length`);
+      parts.push(`(${key.replace("_", "-")}: ${len})`);
+    }
+    if (entry.media_query) parts.push(String(entry.media_query));
+    if (!parts.length) throw new Error(`${where} needs 'min_width', 'max_width' or 'media_query'`);
+    const options = entry.options;
+    if (!options || typeof options !== "object" || Array.isArray(options) || !Object.keys(options).length) {
+      throw new Error(`${where} needs 'options'`);
+    }
+    for (const key of Object.keys(options)) {
+      if (!HSC_OVERRIDABLE.includes(key)) {
+        throw new Error(`${where}: '${key}' cannot be set by a condition (options: ${HSC_OVERRIDABLE.join(", ")})`);
+      }
+    }
+    return { query: parts.join(" and "), options };
+  });
+}
+
+/* The configuration with the options of every condition that holds applied in order (null: the default). */
+function hscEffective(config, conditions, matches) {
+  const out = { ...config };
+  conditions.forEach((c, i) => {
+    if (!matches[i]) return;
+    for (const [key, value] of Object.entries(c.options)) {
+      if (value === null) delete out[key];
+      else out[key] = value;
+    }
+  });
+  return out;
+}
+
 function hscNormalizeConfig(config) {
   if (!config || typeof config !== "object") {
     throw new Error("Invalid configuration");
@@ -133,11 +180,44 @@ class HorizontalScrollerCard extends HTMLElement {
   }
 
   setConfig(config) {
-    this._config = hscNormalizeConfig(config);
+    this._raw = config;
+    this._conditions = hscParseConditions(config || {});
+    this._unwatchMedia();
+    this._mqls = this._conditions.map((c) => window.matchMedia(c.query));
+    /* each condition's options must be valid by themselves, so a mistake shows now and not on a phone */
+    this._conditions.forEach((c) => hscNormalizeConfig(hscEffective(config, [c], [true])));
+    this._config = hscNormalizeConfig(this._effectiveRaw());
+    if (this._connected) this._watchMedia();
     this._userInteracted = false;
     this._active = -1;
     this._build();
     if (this._connected) this._observe();
+  }
+
+  _effectiveRaw() {
+    return hscEffective(this._raw, this._conditions, (this._mqls || []).map((m) => m.matches));
+  }
+
+  _watchMedia() {
+    if (!this._onMedia) this._onMedia = () => this._mediaChanged();
+    (this._mqls || []).forEach((m) => m.addEventListener("change", this._onMedia));
+  }
+
+  _unwatchMedia() {
+    (this._mqls || []).forEach((m) => this._onMedia && m.removeEventListener("change", this._onMedia));
+  }
+
+  /* A condition started or stopped holding: rebuild only if the settings are now different. */
+  _mediaChanged() {
+    if (!this._raw) return;
+    const next = hscNormalizeConfig(this._effectiveRaw());
+    const same = (c) => JSON.stringify({ ...c, items: 0 });
+    if (same(next) === same(this._config)) return;
+    this._config = next;
+    this._active = -1;
+    this._build();
+    if (this._connected) this._observe();
+    this._updateActive(false);
   }
 
   set hass(hass) {
@@ -168,6 +248,8 @@ class HorizontalScrollerCard extends HTMLElement {
 
   connectedCallback() {
     this._connected = true;
+    this._watchMedia();
+    if (this._raw) this._mediaChanged();
     window.addEventListener("location-changed", this._onLocation);
     window.addEventListener("popstate", this._onLocation);
     if (this._config) {
@@ -178,6 +260,7 @@ class HorizontalScrollerCard extends HTMLElement {
 
   disconnectedCallback() {
     this._connected = false;
+    this._unwatchMedia();
     window.removeEventListener("location-changed", this._onLocation);
     window.removeEventListener("popstate", this._onLocation);
     if (this._resizeObserver) {
