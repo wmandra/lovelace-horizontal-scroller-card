@@ -75,7 +75,7 @@ cards:
 - **A hidden card** is taken out of the row completely: no gap, and the fades, spacers, the overflow check and the centering work as if it were not there. It is not even created while it is hidden, and it is removed again when it hides.
 - **Live:** it follows the screen size and the entity state, so rotating a phone adds or removes the card.
 - **`track_url`:** a hidden card is never the active one.
-- **Editor:** the visual editor keeps `visibility`; edit it in YAML.
+- **Editor:** the card's **Scroller options for this card** panel has Home Assistant's own visibility editor.
 
 ### Conditions
 
@@ -97,7 +97,7 @@ conditions:
 - **Condition:** `condition: screen` with `min_width`, `max_width` (pixels or a CSS length) and/or `media_query`, as in Home Assistant's own visibility conditions. It follows the window live (resizing, rotating).
 - **Options:** any option from the table above, plus `item_style` and `active_item_style`; not `cards`. A mistake (unknown option, bad value) is reported when the card loads.
 - **Several conditions:** every one that holds is applied in order, later ones win. `null` brings an option back to its default.
-- When the settings change the row is rebuilt, so it starts at its first or active card again. The visual editor leaves `conditions` alone; edit it in YAML.
+- When the settings change the row is rebuilt, so it starts at its first or active card again. The editor's **Conditions** section edits them: screen width or media query, and the Behavior and Appearance options to change. Only the options you change are saved, and a condition keeps at least one. Other kinds of condition are kept but not editable there.
 
 ### Options for one card
 
@@ -151,7 +151,7 @@ cards:
 
 ## Editor
 
-The visual editor wraps Home Assistant's form so the fields always show the value that is in effect, including defaults, and only saves the options you changed. Options that do not apply are hidden (for example the start position until URL tracking is on). The options are grouped under Behavior and Appearance. The cards work like the cards of a horizontal stack: one tab per card, each with its own visual editor (with a switch to code), plus buttons to move, copy, cut and delete, and a plus tab that opens the card picker. The card's width and path in the row are edited right under the tabs; they are saved under `scroller:` on that card and are never shown to the card's own editor. If Home Assistant's card editor is not available, the cards fall back to one YAML list.
+The visual editor wraps Home Assistant's form so the fields always show the value that is in effect, including defaults, and only saves the options you changed. Options that do not apply are hidden (for example the start position until URL tracking is on). The options are grouped under Behavior, Appearance and Style (`item_style` and `active_item_style`), with a Conditions section for the screen conditions. The cards work like the cards of a horizontal stack: one tab per card, each with its own visual editor (with a switch to code), plus buttons to move, copy, cut and delete, and a plus tab that opens the card picker. Under each card's own editor a separate panel, **Scroller options for this card**, holds its width, path and visibility. Width and path are saved under `scroller:` on that card and are never shown to the card's own editor; visibility is saved on the card. If Home Assistant's card editor is not available, the cards fall back to one YAML list.
 
 ## Development
 

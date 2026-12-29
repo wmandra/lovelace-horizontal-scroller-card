@@ -409,7 +409,7 @@ def run():
         )
         d = r["data"]
         check("editor shows defaults for unset options", d["gesture"] == "anywhere" and d["gap"] == 8 and d["track_url"] is False and d["fade_width"] == 48 and d["background"] is True, d)
-        check("editor groups the options under Behavior and Appearance", r["groups"] == ["Behavior", "Appearance"], r["groups"])
+        check("editor groups the options under Behavior, Appearance and Style", r["groups"] == ["Behavior", "Appearance", "Style"], r["groups"])
         check("editor shows saved values over defaults", d["fade"] == "both", d["fade"])
         check("editor hides 'start' until tracking is on", "start" not in r["names1"] and "start" in r["names2"], (r["names1"], r["names2"]))
         check("editor shows fade width only when fading or edge scrolling", "fade_width" in r["names1"] and "fade_width" not in r["names3"] and "fade_width" in r["names4"], (r["names1"], r["names3"], r["names4"]))
@@ -437,10 +437,11 @@ def run():
               const q = (s) => ed.shadowRoot.querySelector(s);
               const out = {};
               out.groupsExpanded = JSON.parse(JSON.stringify(ed.shadowRoot.querySelector('ha-form').schema));
-              out.order = [...ed.shadowRoot.querySelector('#items').children].map(e => e.className).filter(c => c === 'cardeditor' || c === 'itemform');
+              out.order = [...ed.shadowRoot.querySelector('#items').children].map(e => e.className).filter(c => c === 'cardeditor' || c === 'optpanel');
+              out.nested = !!q('.optpanel .itemform') && !!q('.optpanel .visbox');
               out.tabs = [...ed.shadowRoot.querySelectorAll('.tab:not(.add)')].map(b => b.textContent);
               out.first = q('hui-card-element-editor').dataset.type;
-              out.noYaml = !q('ha-yaml-editor') && !q('textarea');
+              out.noYaml = !q('#items > ha-yaml-editor') && !q('#items > textarea');
               q('.tab:nth-child(2)').click();
               out.second = q('hui-card-element-editor').dataset.type;
               out.options = {...q('.itemform').data};
@@ -475,7 +476,8 @@ def run():
             }"""
         )
         check("the groups start collapsed", all(not g.get("expanded") for g in r["groupsExpanded"]), r["groupsExpanded"])
-        check("the card editor comes before width and path", r["order"] == ["cardeditor", "itemform"], r["order"])
+        check("the card editor comes before the scroller options", r["order"] == ["cardeditor", "optpanel"], r["order"])
+        check("width, path and visibility sit inside the scroller options", r["nested"])
         check("one tab per card", r["tabs"] == ["1", "2"], r["tabs"])
         check("each card gets its own visual editor and no YAML list", r["first"] == "a" and r["noYaml"], r)
         check("selecting a tab shows that card", r["second"] == "b", r["second"])
@@ -489,6 +491,107 @@ def run():
         check("a picked card is appended and selected", r["afterAdd"] == ["b", "a", "c"] and r["selectedAfterAdd"] == "3", (r["afterAdd"], r["selectedAfterAdd"]))
         check("copy uses the dashboard clipboard", r["clip"] == '{"type":"c"}', r["clip"])
         check("a card can be deleted", r["afterDelete"] == ["b", "a"], r["afterDelete"])
+
+        # 16b. Editor: Style group, scroller options panel, visibility, conditions.
+        r = page.evaluate(
+            """async () => {
+              customElements.define('hui-card-visibility-editor', class extends HTMLElement {
+                emit(list) { this.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...this.config, visibility: list}}})); }
+              });
+              const ed = document.createElement('horizontal-scroller-card-editor');
+              document.body.appendChild(ed);
+              const events = [];
+              ed.addEventListener('config-changed', e => events.push(e.detail.config));
+              const vis = [{condition: 'screen', max_width: 767}];
+              ed.setConfig({type: 'custom:horizontal-scroller-card', gap: 12, cards: [{type: 'a'}, {type: 'b', visibility: vis, scroller: {width: 90}}, {type: 'c', visibility: vis}, {type: 'd', scroller: {path: 'p'}}]});
+              const q = (s) => ed.shadowRoot.querySelector(s);
+              const out = {};
+              const form = q('ha-form');
+              const style = form.schema.find(g => g.title === 'Style');
+              out.style = style.schema.map(s => [s.name, !!s.selector.text.multiline]);
+              out.styleLabels = style.schema.map(s => form.computeLabel(s));
+              out.styleHelperNoDefault = !/Default/.test(form.computeHelper({name: 'item_style'}));
+              form.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...form.data, item_style: 'padding: 4px;', active_item_style: ''}}}));
+              out.styleSaved = [events[events.length - 1].item_style, 'active_item_style' in events[events.length - 1]];
+              form.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...form.data, item_style: ''}}}));
+              out.styleDropped = !('item_style' in events[events.length - 1]);
+              // scroller options panel
+              out.panelHeader = q('.optpanel').getAttribute('header');
+              out.panelOpenForPlain = q('.optpanel').expanded;
+              q('.tab:nth-child(4)').click();
+              out.panelOpenOptionsOnly = q('.optpanel').expanded;
+              q('.tab:nth-child(3)').click();
+              out.panelOpenVisOnly = q('.optpanel').expanded;
+              q('.tab:nth-child(2)').click();
+              out.panelOpenForSet = q('.optpanel').expanded;
+              out.visTag = q('.visbox').firstElementChild.tagName.toLowerCase();
+              out.visConfig = JSON.stringify(q('.visbox').firstElementChild.config);
+              q('.visbox').firstElementChild.emit([{condition: 'state', entity: 'light.a', state: 'on'}]);
+              out.visSaved = events[events.length - 1].cards[1];
+              q('.visbox').firstElementChild.emit([]);
+              out.visCleared = events[events.length - 1].cards[1];
+              // the card's own editor must not bring a removed visibility back
+              q('hui-card-element-editor').emit({type: 'b', entity: 'e.1'});
+              q('.visbox').firstElementChild.emit(vis);
+              q('.visbox').firstElementChild.emit([]);
+              out.cardEditorSees = JSON.stringify(q('hui-card-element-editor')._v);
+              // conditions
+              out.condsNone = q('.conds').children.length;
+              q('.addcond').click();
+              out.condAdded = events[events.length - 1].conditions;
+              const c0 = () => q('.conds').children[0];
+              out.condForms = [c0().querySelector('.screenform').data, JSON.stringify(c0().querySelector('.optform').schema.map(g => g.title))];
+              const opt = c0().querySelector('.optform');
+              out.optGap = opt.data.gap;
+              opt.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...opt.data, fade: 'both', gap: 8}}}));
+              out.condOptions = events[events.length - 1].conditions[0].options;
+              c0().querySelector('.optform').dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...c0().querySelector('.optform').data, fade: 'none'}}}));
+              out.condBackToBase = events[events.length - 1].conditions[0].options;
+              c0().querySelector('.optform').dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...c0().querySelector('.optform').data, gap: 12}}}));
+              out.condLastOption = events[events.length - 1].conditions[0].options;
+              const sf = () => c0().querySelector('.screenform');
+              sf().dispatchEvent(new CustomEvent('value-changed', {detail: {value: {min_width: '400', max_width: '', media_query: '(orientation: landscape)'}}}));
+              out.condScreen = (({options, ...r}) => r)(events[events.length - 1].conditions[0]);
+              const before = events.length;
+              sf().dispatchEvent(new CustomEvent('value-changed', {detail: {value: {min_width: '', max_width: '', media_query: ''}}}));
+              out.condLastKept = events.length === before;
+              // the card accepts what the editor writes
+              out.cardAccepts = (() => { try { document.createElement('horizontal-scroller-card').setConfig({...events[events.length - 1], cards: [{type: 'x'}]}); return true; } catch (e) { return e.message; } })();
+              // a second condition, then delete the first
+              q('.addcond').click();
+              out.two = events[events.length - 1].conditions.length;
+              q('.conds').children[0].querySelector('.del').click();
+              out.afterDel = events[events.length - 1].conditions.map(c => c.max_width);
+              q('.conds').children[0].querySelector('.del').click();
+              out.noneLeft = !('conditions' in events[events.length - 1]);
+              // other kinds of condition are kept, not edited
+              ed.setConfig({type: 'custom:horizontal-scroller-card', cards: [{type: 'a'}], conditions: [{condition: 'state', entity: 'x'}]});
+              out.otherKind = [q('.conds').children.length, !!q('.conds .screenform')];
+              return out;
+            }"""
+        )
+        check("the Style group has the two multi-line CSS fields", r["style"] == [["item_style", True], ["active_item_style", True]], r["style"])
+        check("the style fields are labelled and have no default text", r["styleLabels"] == ["Style of every card", "Style of the active card"] and r["styleHelperNoDefault"], r)
+        check("styles are saved when set and dropped when empty", r["styleSaved"] == ["padding: 4px;", False] and r["styleDropped"], r)
+        check("the scroller options have their own titled panel", r["panelHeader"] == "Scroller options for this card", r["panelHeader"])
+        check("the panel is open only for a card that has options", r["panelOpenForPlain"] is False and r["panelOpenForSet"] is True, (r["panelOpenForPlain"], r["panelOpenForSet"]))
+        check("a card with only options, or only visibility, opens the panel", r["panelOpenOptionsOnly"] is True and r["panelOpenVisOnly"] is True, r)
+        check("visibility uses Home Assistant's editor, given the card", r["visTag"] == "hui-card-visibility-editor" and "visibility" in r["visConfig"], r["visConfig"])
+        check("visibility is saved on the card and keeps the scroller options", r["visSaved"] == {"type": "b", "visibility": [{"condition": "state", "entity": "light.a", "state": "on"}], "scroller": {"width": 90}}, r["visSaved"])
+        check("an empty visibility list is removed", r["visCleared"] == {"type": "b", "scroller": {"width": 90}}, r["visCleared"])
+        check("no conditions at first", r["condsNone"] == 0, r["condsNone"])
+        check("a new condition is valid straight away", r["condAdded"] == [{"condition": "screen", "max_width": 767, "options": {"gap": 12}}], r["condAdded"])
+        check("a condition shows its screen fields and the Behavior and Appearance groups only", r["condForms"][0] == {"min_width": "", "max_width": 767, "media_query": ""} and r["condForms"][1] == '["Behavior","Appearance"]', r["condForms"])
+        check("condition options start from the scroller's values", r["optGap"] == 12, r["optGap"])
+        check("only changed options are saved in a condition", r["condOptions"] == {"gap": 8, "fade": "both"}, r["condOptions"])
+        check("setting an option back to the scroller's value drops it, keeping at least one", r["condBackToBase"] == {"gap": 8}, r["condBackToBase"])
+        check("a condition keeps its last option even when it matches the scroller", r["condLastOption"] == {"gap": 12}, r["condLastOption"])
+        check("the card's own editor is shown the card without a removed visibility", "visibility" not in r["cardEditorSees"], r["cardEditorSees"])
+        check("screen fields are saved as numbers or text, empty ones dropped", r["condScreen"] == {"condition": "screen", "min_width": 400, "media_query": "(orientation: landscape)"}, r["condScreen"])
+        check("the last width or query cannot be cleared", r["condLastKept"], r)
+        check("the card accepts the conditions the editor writes", r["cardAccepts"] is True, r["cardAccepts"])
+        check("conditions can be added and deleted", r["two"] == 2 and r["afterDel"] == [767] and r["noneLeft"], (r["two"], r["afterDel"], r["noneLeft"]))
+        check("a condition that is not a screen one is kept but not edited", r["otherKind"] == [1, False], r["otherKind"])
 
         # Width: a scroller in a half-width cell must not grow to its content's width.
         for name, css, child in [
@@ -542,14 +645,14 @@ def run():
                   q('.tab.add').click();
                   const out = {};
                   await new Promise(r => setTimeout(r, lazy ? 300 : 3400));
-                  out.formHidden = getComputedStyle(q('.itemform')).display === 'none';
+                  out.formHidden = getComputedStyle(q('.optpanel')).display === 'none';
                   out.picker = !!q('hui-card-picker');
                   out.typeInput = !!q('.typeinput');
                   if (lazy) q('hui-card-picker').pick({type: 'c'});
                   else { q('.typeinput').value = 'custom:entity-control-card'; q('.typeadd').click(); }
                   await new Promise(r => setTimeout(r, 100));
                   out.cards = events.length ? events[events.length - 1].cards : null;
-                  out.formShownAfter = getComputedStyle(q('.itemform')).display !== 'none';
+                  out.formShownAfter = getComputedStyle(q('.optpanel')).display !== 'none';
                   return out;
                 }""",
                 lazy,

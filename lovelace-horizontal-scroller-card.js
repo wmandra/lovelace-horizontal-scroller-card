@@ -791,6 +791,11 @@ const HSC_LABELS = {
   mouse_drag: "Drag with the mouse",
   snap: "Snap to cards",
   gap: "Gap between cards (px)",
+  item_style: "Style of every card",
+  active_item_style: "Style of the active card",
+  min_width: "Minimum screen width",
+  max_width: "Maximum screen width",
+  media_query: "Media query",
 };
 
 const HSC_HELPERS = {
@@ -807,7 +812,16 @@ const HSC_HELPERS = {
   mouse_drag: "Let a mouse drag scroll the row (touch always scrolls natively).",
   snap: "Settle on a card after a scroll.",
   gap: "Space between cards.",
+  item_style: "CSS declarations for the wrapper around every card, for example padding: 4px;",
+  active_item_style: "CSS declarations for the wrapper around the active card (needs 'Follow the current URL').",
+  min_width: "Pixels or any CSS length. The condition holds when the screen is at least this wide.",
+  max_width: "Pixels or any CSS length. The condition holds when the screen is at most this wide.",
+  media_query: "Optional CSS media query, such as (orientation: landscape). At least one of the three is needed.",
 };
+
+/* What the settings form edits: every option of the table, and the two styles. */
+const HSC_FORM_DEFAULTS = Object.freeze({ ...HSC_DEFAULTS, item_style: "", active_item_style: "" });
+const HSC_FORM_KEYS = Object.keys(HSC_FORM_DEFAULTS);
 
 function hscSelect(options) {
   return { select: { mode: "dropdown", options } };
@@ -847,19 +861,21 @@ class HorizontalScrollerCardEditor extends HTMLElement {
     if (this._cardEditor) this._cardEditor.hass = hass;
     if (this._picker) this._picker.hass = hass;
     if (this._yaml) this._yaml.hass = hass;
+    if (this._visEl) this._visEl.hass = hass;
+    if (this._condBox) this._condBox.querySelectorAll("ha-form").forEach((f) => (f.hass = hass));
   }
 
   /* The form always shows the effective value: the saved value or the default. */
   _formData() {
     const data = {};
-    for (const key of Object.keys(HSC_DEFAULTS)) {
+    for (const key of HSC_FORM_KEYS) {
       const v = this._config[key];
-      data[key] = v === undefined || v === null ? HSC_DEFAULTS[key] : v;
+      data[key] = v === undefined || v === null ? HSC_FORM_DEFAULTS[key] : v;
     }
     return data;
   }
 
-  _schema(data) {
+  _schema(data, withStyle = true) {
     const behavior = [{ name: "track_url", selector: { boolean: {} } }];
     if (data.track_url) {
       behavior.push({
@@ -925,10 +941,22 @@ class HorizontalScrollerCardEditor extends HTMLElement {
     appearance.push({ name: "background", selector: { boolean: {} } });
 
     /* Nameless expandable groups write their fields straight into the top-level data. */
-    return [
+    const groups = [
       { type: "expandable", title: "Behavior", icon: "mdi:gesture-swipe-horizontal", schema: behavior },
       { type: "expandable", title: "Appearance", icon: "mdi:palette-outline", schema: appearance },
     ];
+    if (withStyle) {
+      groups.push({
+        type: "expandable",
+        title: "Style",
+        icon: "mdi:code-braces",
+        schema: [
+          { name: "item_style", selector: { text: { multiline: true } } },
+          { name: "active_item_style", selector: { text: { multiline: true } } },
+        ],
+      });
+    }
+    return groups;
   }
 
   _label = (schema) => HSC_LABELS[schema.name] || schema.name;
@@ -936,7 +964,8 @@ class HorizontalScrollerCardEditor extends HTMLElement {
   _helper = (schema) => {
     const help = HSC_HELPERS[schema.name];
     if (!help) return undefined;
-    return `${help} (Default: ${HSC_DEFAULTS[schema.name]})`;
+    const d = HSC_FORM_DEFAULTS[schema.name];
+    return d === undefined || d === "" ? help : `${help} (Default: ${d})`;
   };
 
   _build() {
@@ -958,13 +987,28 @@ class HorizontalScrollerCardEditor extends HTMLElement {
         .iconbtn:hover { background: var(--secondary-background-color); }
         .iconbtn[disabled] { opacity: 0.35; cursor: default; pointer-events: none; }
         .cardeditor { margin-top: 4px; }
-        .itemform { display: block; margin-top: 16px; }
+        .itemform { display: block; }
+        .optpanel, .condpanel { display: block; margin-top: 16px; }
+        .inner { padding: 8px 12px 12px; }
+        .subtitle { font-weight: 500; margin: 16px 0 4px; }
+        .cond { border-top: 1px solid var(--divider-color); padding-top: 8px; margin-top: 8px; }
+        .cond:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+        .condhead { display: flex; align-items: center; justify-content: space-between; font-weight: 500; }
+        .addcond { margin-top: 12px; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--primary-color); background: none; color: var(--primary-color); font: inherit; cursor: pointer; }
         [hidden] { display: none !important; }
         .typeform { margin-top: 8px; }
         .typeform button { margin-top: 8px; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--primary-color); background: none; color: var(--primary-color); font: inherit; cursor: pointer; }
         .error { color: var(--error-color, #db4437); font-size: 12px; }
       </style>
       <ha-form></ha-form>
+      <ha-expansion-panel class="condpanel" outlined header="Conditions">
+        <ha-icon slot="leading-icon" icon="mdi:monitor-cellphone"></ha-icon>
+        <div class="inner">
+          <div class="help">Change options while the screen matches, for example no fades on a phone. Only the options you change in a condition are saved.</div>
+          <div class="conds"></div>
+          <button class="addcond" type="button">Add condition</button>
+        </div>
+      </ha-expansion-panel>
       <div class="section">
         <div class="title">Cards</div>
         <div id="items"></div>
@@ -977,6 +1021,9 @@ class HorizontalScrollerCardEditor extends HTMLElement {
     if (this._hass) this._form.hass = this._hass;
 
     this._holder = this.shadowRoot.querySelector("#items");
+    this._condBox = this.shadowRoot.querySelector(".conds");
+    this._condKey = null;
+    this.shadowRoot.querySelector(".addcond").addEventListener("click", () => this._addCondition());
   }
 
   /* One tab per card, each with its own visual editor (like the stack cards), when Home Assistant's
@@ -1014,7 +1061,21 @@ class HorizontalScrollerCardEditor extends HTMLElement {
       <div class="tabs"></div>
       <div class="toolbar"></div>
       <div class="cardeditor"></div>
-      <ha-form class="itemform"></ha-form>`;
+      <ha-expansion-panel class="optpanel" outlined header="Scroller options for this card">
+        <ha-icon slot="leading-icon" icon="mdi:view-carousel-outline"></ha-icon>
+        <div class="inner">
+          <div class="title" id="opttitle">Scroller options for this card</div>
+          <ha-form class="itemform"></ha-form>
+          <div class="subtitle">Visibility</div>
+          <div class="visbox"></div>
+        </div>
+      </ha-expansion-panel>`;
+    this._optPanel = this._holder.querySelector(".optpanel");
+    this._visBox = this._holder.querySelector(".visbox");
+    this._visEl = null;
+    this._visMode = null;
+    this._optKey = null;
+    this._holder.querySelector("#opttitle").hidden = !!customElements.get("ha-expansion-panel");
     this._tabsEl = this._holder.querySelector(".tabs");
     this._toolbarEl = this._holder.querySelector(".toolbar");
     this._itemForm = this._holder.querySelector(".itemform");
@@ -1077,7 +1138,7 @@ class HorizontalScrollerCardEditor extends HTMLElement {
     this._tabsEl.appendChild(add);
 
     this._toolbarEl.innerHTML = "";
-    this._itemForm.hidden = adding;
+    this._optPanel.hidden = adding;
     if (adding) {
       this._renderCardEditor(null);
       return;
@@ -1107,7 +1168,73 @@ class HorizontalScrollerCardEditor extends HTMLElement {
 
     const { card, options } = this._split(cards[sel]);
     this._itemForm.data = { width: options.width ?? "", path: options.path ?? "" };
+    this._renderVisibility(card);
+    const optKey = `${sel}:${this._generation || 0}`;
+    if (this._optKey !== optKey) {
+      this._optKey = optKey;
+      this._optPanel.expanded = Object.keys(options).length > 0 || (Array.isArray(card.visibility) && card.visibility.length > 0);
+    }
     this._renderCardEditor(card);
+  }
+
+  /* Home Assistant's own visibility editor when it is there (it is in the dashboard's card dialog),
+     otherwise the list as YAML. It edits this card's `visibility`, which lives on the card, not under `scroller`. */
+  _renderVisibility(card) {
+    const mode = customElements.get("hui-card-visibility-editor") ? "hui" : "yaml";
+    if (!this._visEl || this._visMode !== mode) {
+      this._visBox.innerHTML = "";
+      this._visMode = mode;
+      if (mode === "hui") {
+        this._visEl = document.createElement("hui-card-visibility-editor");
+        this._visEl.addEventListener("value-changed", (ev) => this._visibilityChanged(ev));
+      } else if (customElements.get("ha-yaml-editor")) {
+        this._visEl = document.createElement("ha-yaml-editor");
+        this._visEl.addEventListener("value-changed", (ev) => {
+          if (ev.detail && ev.detail.isValid === false) return;
+          this._visibilityChanged(ev);
+        });
+      } else {
+        this._visEl = document.createElement("textarea");
+        this._visEl.addEventListener("change", () => {
+          try {
+            this._visibilityChanged({ stopPropagation() {}, detail: { value: JSON.parse(this._visEl.value || "[]") } });
+          } catch (err) {
+            /* not JSON yet */
+          }
+        });
+      }
+      this._visBox.appendChild(this._visEl);
+      this._visJson = null;
+    }
+    const el = this._visEl;
+    if (this._hass) el.hass = this._hass;
+    if (mode === "hui") {
+      el.config = card;
+      return;
+    }
+    const list = Array.isArray(card.visibility) ? card.visibility : [];
+    const json = JSON.stringify(list);
+    if (json === this._visJson) return;
+    this._visJson = json;
+    if (el.tagName === "TEXTAREA") el.value = JSON.stringify(list, null, 2);
+    else el.defaultValue = list;
+  }
+
+  _visibilityChanged(ev) {
+    ev.stopPropagation();
+    const v = ev.detail && ev.detail.value;
+    const list = Array.isArray(v) ? v : v && Array.isArray(v.visibility) ? v.visibility : [];
+    const cards = this._cards().slice();
+    const { card, options } = this._split(cards[this._selected]);
+    const next = { ...card };
+    if (list.length) next.visibility = list;
+    else delete next.visibility;
+    cards[this._selected] = this._join(next, options);
+    this._visJson = JSON.stringify(list);
+    /* The card's own editor keeps its copy of the card, so it has to be shown the new one. */
+    this._emittedJson = null;
+    this._lastItemsJson = JSON.stringify(cards);
+    this._fire({ ...this._config, cards });
   }
 
   _renderCardEditor(card) {
@@ -1288,6 +1415,7 @@ class HorizontalScrollerCardEditor extends HTMLElement {
     const data = this._formData();
     this._form.data = data;
     this._form.schema = this._schema(data);
+    this._renderConds();
     const wantCards = this._useCardEditor();
     if (!this._mode || (wantCards && this._mode !== "cards") || (!wantCards && this._mode !== "fallback")) {
       if (wantCards) this._buildCards();
@@ -1306,15 +1434,139 @@ class HorizontalScrollerCardEditor extends HTMLElement {
     }
   }
 
+  _conds() {
+    return Array.isArray(this._config.conditions) ? this._config.conditions : [];
+  }
+
+  _setConds(list) {
+    const out = { ...this._config };
+    if (list.length) out.conditions = list;
+    else delete out.conditions;
+    this._fire(out);
+  }
+
+  _addCondition() {
+    /* A condition needs a width or query and at least one option, so start with one that changes nothing. */
+    const base = this._formData();
+    this._setConds(this._conds().concat([{ condition: "screen", max_width: 767, options: { gap: base.gap } }]));
+  }
+
+  _renderConds() {
+    const box = this._condBox;
+    if (!box) return;
+    const conds = this._conds();
+    const key = conds.map((c) => (c && c.condition === "screen" ? "s" : "o")).join("");
+    if (key !== this._condKey || box.children.length !== conds.length) {
+      this._condKey = key;
+      box.innerHTML = "";
+      conds.forEach((c) => {
+        const el = document.createElement("div");
+        el.className = "cond";
+        if (!c || c.condition !== "screen") {
+          el.innerHTML = '<div class="condhead"><span>Condition (not editable here)</span><button class="iconbtn del" type="button" title="Delete"><ha-icon icon="mdi:delete"></ha-icon></button></div><div class="help">Only screen conditions can be edited here. Edit this one in YAML.</div>';
+        } else {
+          el.innerHTML = '<div class="condhead"><span class="num"></span><button class="iconbtn del" type="button" title="Delete"><ha-icon icon="mdi:delete"></ha-icon></button></div><ha-form class="screenform"></ha-form><div class="subtitle">Then use</div><ha-form class="optform"></ha-form>';
+          const screen = el.querySelector(".screenform");
+          screen.computeLabel = this._label;
+          screen.computeHelper = this._helper;
+          screen.schema = [
+            { name: "min_width", selector: { text: {} } },
+            { name: "max_width", selector: { text: {} } },
+            { name: "media_query", selector: { text: {} } },
+          ];
+          screen.addEventListener("value-changed", (ev) => this._screenChanged(el, ev));
+          const opts = el.querySelector(".optform");
+          opts.computeLabel = this._label;
+          opts.computeHelper = this._helper;
+          opts.addEventListener("value-changed", (ev) => this._condOptionsChanged(el, ev));
+        }
+        el.querySelector(".del").addEventListener("click", () => {
+          const list = this._conds().slice();
+          list.splice([...box.children].indexOf(el), 1);
+          this._setConds(list);
+        });
+        box.appendChild(el);
+      });
+    }
+    const base = this._formData();
+    conds.forEach((c, i) => {
+      const el = box.children[i];
+      if (!c || c.condition !== "screen") return;
+      el.querySelector(".num").textContent = `Condition ${i + 1}`;
+      el.querySelector(".screenform").data = { min_width: c.min_width ?? "", max_width: c.max_width ?? "", media_query: c.media_query ?? "" };
+      const eff = { ...base };
+      for (const [k, v] of Object.entries(c.options || {})) {
+        if (k in HSC_DEFAULTS) eff[k] = v === null || v === undefined ? HSC_DEFAULTS[k] : v;
+      }
+      const opts = el.querySelector(".optform");
+      opts.data = eff;
+      opts.schema = this._schema(eff, false);
+      if (this._hass) {
+        opts.hass = this._hass;
+        el.querySelector(".screenform").hass = this._hass;
+      }
+    });
+  }
+
+  _screenChanged(el, ev) {
+    ev.stopPropagation();
+    const value = ev.detail && ev.detail.value;
+    if (!value) return;
+    const list = this._conds().slice();
+    const i = [...this._condBox.children].indexOf(el);
+    const c = { ...list[i] };
+    for (const key of ["min_width", "max_width"]) {
+      const v = typeof value[key] === "string" ? value[key].trim() : value[key];
+      if (v === "" || v === undefined || v === null) delete c[key];
+      else c[key] = /^\d+(\.\d+)?$/.test(String(v)) ? Number(v) : v;
+    }
+    const mq = typeof value.media_query === "string" ? value.media_query.trim() : "";
+    if (mq) c.media_query = mq;
+    else delete c.media_query;
+    if (!["min_width", "max_width", "media_query"].some((k) => c[k] !== undefined)) {
+      /* The card needs one of them: put the old values back. */
+      this._refresh();
+      return;
+    }
+    list[i] = c;
+    this._setConds(list);
+  }
+
+  _condOptionsChanged(el, ev) {
+    ev.stopPropagation();
+    const value = ev.detail && ev.detail.value;
+    if (!value) return;
+    const list = this._conds().slice();
+    const i = [...this._condBox.children].indexOf(el);
+    const c = { ...list[i] };
+    const options = { ...(c.options || {}) };
+    const base = this._formData();
+    const prev = { ...base };
+    for (const [k, v] of Object.entries(options)) {
+      if (k in HSC_DEFAULTS) prev[k] = v === null || v === undefined ? HSC_DEFAULTS[k] : v;
+    }
+    for (const k of Object.keys(HSC_DEFAULTS)) {
+      let nv = value[k];
+      if (nv === "" || nv === null) nv = HSC_DEFAULTS[k];
+      if (nv === undefined || nv === prev[k]) continue;
+      /* Back to the scroller's own value drops the override, but a condition keeps at least one option. */
+      if (nv === base[k] && k in options && Object.keys(options).length > 1) delete options[k];
+      else options[k] = nv;
+    }
+    c.options = options;
+    list[i] = c;
+    this._setConds(list);
+  }
+
   _formChanged(ev) {
     ev.stopPropagation();
     const value = ev.detail && ev.detail.value;
     if (!value) return;
     const out = { ...this._config };
-    for (const key of Object.keys(HSC_DEFAULTS)) delete out[key];
-    for (const key of Object.keys(HSC_DEFAULTS)) {
+    for (const key of HSC_FORM_KEYS) delete out[key];
+    for (const key of HSC_FORM_KEYS) {
       const v = value[key];
-      if (v !== undefined && v !== null && v !== "" && v !== HSC_DEFAULTS[key]) out[key] = v;
+      if (v !== undefined && v !== null && v !== "" && v !== HSC_FORM_DEFAULTS[key]) out[key] = v;
     }
     this._fire(out);
   }
