@@ -68,10 +68,11 @@ cards:
     name: TV remote
     visibility:
       - condition: screen
-        max_width: 767
+        media_query: "(max-width: 767px)"
 ```
 
-- **Conditions:** `screen` (`min_width`, `max_width` or `media_query`), `state` (`state`, `state_not`), `numeric_state` (`above`, `below`), and `and` / `or` / `not`. A list means all of them must hold.
+- **Use `media_query` for screen conditions.** The scroller also accepts `min_width` and `max_width` here, but Home Assistant's own visibility editor (the one in the card's Scroller options) only knows `media_query` and shows `min_width` / `max_width` as an invalid configuration.
+- **Conditions:** `screen` (`media_query`, or `min_width` / `max_width`), `state` (`state`, `state_not`), `numeric_state` (`above`, `below`), and `and` / `or` / `not`. A list means all of them must hold.
 - **A hidden card** is taken out of the row completely: no gap, and the fades, spacers, the overflow check and the centering work as if it were not there. It is not even created while it is hidden, and it is removed again when it hides.
 - **Live:** it follows the screen size and the entity state, so rotating a phone adds or removes the card.
 - **`track_url`:** a hidden card is never the active one.
