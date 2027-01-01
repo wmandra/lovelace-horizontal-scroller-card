@@ -11,11 +11,11 @@ A generic Home Assistant Lovelace card that lays **any other cards** out in one 
 
 Typical uses: a navigation sub-row, a strip of room cards, a row of control tiles that scrolls instead of wrapping.
 
-> Status: version 0.1.0, first draft. It is tested in Chromium against a stand-in for Home Assistant (see [Development](#development)). It has not yet been tried inside a real dashboard, in Safari or on a tablet.
+> It is tested in Chromium against a stand-in for Home Assistant (see [Development](#development)) and is used throughout the author's dashboard on a wall tablet, in Safari on a Mac and in the iPhone Companion app.
 
 ## Install
 
-Not released yet. For now, copy `lovelace-horizontal-scroller-card.js` to your `www` folder and add it as a dashboard resource (type: JavaScript module) with the URL `/local/lovelace-horizontal-scroller-card.js`.
+Copy `lovelace-horizontal-scroller-card.js` to `config/www/` and add it as a JavaScript module resource (`/local/lovelace-horizontal-scroller-card.js`), or add this repository to HACS as a custom repository in the dashboard category.
 
 ## Configuration
 
