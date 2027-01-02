@@ -114,7 +114,7 @@ Add a `scroller:` key to a card to set options for the row. The key is removed b
 - **Sections view:** the card asks for full width and `rows: auto`. If you set `grid_options` yourself, use `rows: auto` for an `auto` height.
 - **Cards inside with sliders:** use `gesture: edges` so a horizontal drag on a slider adjusts the slider and the row only scrolls from its ends. Any element can also opt out of mouse dragging with the attribute `data-scroller-no-drag`.
 - **Active card style:** the wrapper around the active card only gets a class and `aria-current`. Style it with `active_item_style`. Outlines and shadows are clipped by the scroll area, so prefer a border or an inset shadow, for example `box-shadow: inset 0 0 0 2px white;`.
-- **Conditional cards:** visibility conditions on cards inside the row are not applied. Use a `conditional` card instead.
+- **Visibility on inner cards:** the scroller applies a card's `visibility` itself (see above), because Home Assistant does not apply it to cards a custom card builds. A hidden card is left out of the row.
 
 ### Examples
 
